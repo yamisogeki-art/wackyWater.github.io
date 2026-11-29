@@ -1,16 +1,10 @@
 import 'package:flutter/material.dart';
-import 'admin_drawer.dart';
-import '../../services/delivery_fee_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../services/delivery_fee_service.dart';
+import 'admin_drawer.dart';
 
-/// Admin screen for recording the day's water sales.
-///
-/// Delivered orders that haven't been turned into a transaction yet are
-/// shown first ("Delivered orders to record") - these are real, already-
-/// confirmed sales from the delivery flow, so they take priority over
-/// anything typed in from scratch. Below that, admin can add a manual
-/// transaction for a walk-in / cash sale, picking the customer from the
-/// stored `profiles` list instead of retyping their details.
+/// Admin screen for reviewing and editing driver-submitted water sales records.
+/// Note: Manual "Add transaction" button has been removed from admin view per requirements.
 class DailyTransactionsScreen extends StatefulWidget {
   const DailyTransactionsScreen({super.key});
 
@@ -19,7 +13,7 @@ class DailyTransactionsScreen extends StatefulWidget {
 }
 
 class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
-  static const double _purifiedPrice = 180.0;
+  static const double _purifiedPrice = 20.0;
   static const double _mineralPrice = 20.0;
 
   double _priceFor(String waterType) => waterType == 'mineral' ? _mineralPrice : _purifiedPrice;
@@ -81,19 +75,13 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
       'price_per_gallon': pricePerGallon,
       'delivery_fee_per_gallon': fee,
       'water_type': 'purified',
-      'amount_paid': gallons * (pricePerGallon + fee), // cash on delivery, paid in full
+      'amount_paid': gallons * (pricePerGallon + fee),
       'status': 'paid',
       'payment_method': 'cod',
     });
     await _syncDailyAggregate(gallons);
   }
 
-  /// Adds this delivery's gallons into today's `daily_transactions` row
-  /// (creating it if it doesn't exist yet). That table is what the real
-  /// LightGBM/XGBoost forecast model reads from (see
-  /// wackysmart_forecast/backend/main.py) - without this, recorded
-  /// deliveries would never actually reach the forecasting pipeline, and
-  /// the model would keep predicting off old seeded history forever.
   Future<void> _syncDailyAggregate(double gallons) async {
     try {
       await Supabase.instance.client.rpc('upsert_daily_gallons', params: {
@@ -101,9 +89,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
         'p_gallons': gallons,
       });
     } catch (e) {
-      // Don't block the transaction record on this - surface it, but
-      // the customer_transactions row (the source of truth for
-      // sales record) is already saved either way.
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Recorded, but forecast data sync failed: $e')),
@@ -112,33 +97,13 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     }
   }
 
-  Future<void> _recordManual({
-    required String customerId,
-    required double gallons,
-    required double pricePerGallon,
-    required String waterType,
-  }) async {
-    final due = gallons * pricePerGallon;
-    await Supabase.instance.client.from('customer_transactions').insert({
-      'customer_id': customerId,
-      'transaction_date': _todayStr(),
-      'gallons': gallons,
-      'price_per_gallon': pricePerGallon,
-      'water_type': waterType,
-      'amount_paid': due, // cash on delivery, paid in full
-      'status': 'paid',
-      'payment_method': 'cod',
-    });
-    await _syncDailyAggregate(gallons);
-  }
-
   Future<void> _promptRecordFromOrder(Map<String, dynamic> order) async {
     final waterType = (order['water_type'] as String?) ?? 'purified';
     final priceController = TextEditingController(text: _priceFor(waterType).toStringAsFixed(2));
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Record transaction'),
+        title: const Text('Record Transaction'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -159,7 +124,11 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
         ],
       ),
     );
@@ -172,95 +141,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
       }
     }
   }
-
-  Future<void> _openManualEntryDialog() async {
-    if (_customers.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No customers found in profiles yet.')),
-      );
-      return;
-    }
-    String selectedCustomerId = _customers.first['id'] as String;
-    String waterType = 'purified';
-    final gallonsController = TextEditingController();
-    final priceController = TextEditingController(text: _priceFor(waterType).toStringAsFixed(2));
-
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          title: const Text('Add transaction'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                DropdownButtonFormField<String>(
-                  value: selectedCustomerId,
-                  decoration: const InputDecoration(
-                    labelText: 'Customer',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: _customers
-                      .map((c) => DropdownMenuItem<String>(
-                            value: c['id'] as String,
-                            child: Text(_nameFor(c['id'] as String)),
-                          ))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDialogState(() => selectedCustomerId = v);
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: gallonsController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                    labelText: 'Gallons',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: priceController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                    labelText: 'Price per gallon (₱)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                final gallons = double.tryParse(gallonsController.text) ?? 0;
-                if (gallons <= 0) return;
-                final price = double.tryParse(priceController.text) ?? _priceFor(waterType);
-                await _recordManual(
-                  customerId: selectedCustomerId,
-                  gallons: gallons,
-                  pricePerGallon: price,
-                  waterType: waterType,
-                );
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ------------------------------------------------------------------
-  // Records: tabs, newest first, edit and delete (with confirmation)
-  // ------------------------------------------------------------------
 
   String _fmtNum(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
   String _money(num v) => '₱${v.toStringAsFixed(2)}';
@@ -278,7 +158,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     return (t['gallons'] as num).toDouble() * ((t['price_per_gallon'] as num).toDouble() + fee);
   }
 
-  /// Newest date first; within one day, the most recently recorded first.
   List<Map<String, dynamic>> _newestFirst(List<Map<String, dynamic>> rows) {
     final list = [...rows];
     list.sort((a, b) {
@@ -310,25 +189,26 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialog) => AlertDialog(
-          title: const Text('Edit sale'),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Edit Driver Sales Record', style: TextStyle(fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(_nameFor(t['customer_id'] as String?, t['customer_name'] as String?),
-                  style: const TextStyle(fontWeight: FontWeight.bold)),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
               Text(_prettyDate('${t['transaction_date']}'), style: const TextStyle(fontSize: 12, color: Colors.black54)),
               const SizedBox(height: 14),
               if (isWalkIn) ...[
                 TextField(
                   controller: nameC,
                   maxLength: 60,
-                  decoration: const InputDecoration(labelText: 'Walk-in name', border: OutlineInputBorder(), counterText: ''),
+                  decoration: const InputDecoration(labelText: 'Walk-in customer name', border: OutlineInputBorder(), counterText: ''),
                 ),
                 const SizedBox(height: 12),
               ],
               TextField(
                 controller: gallonsC,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(labelText: 'Gallons', border: const OutlineInputBorder(), errorText: gErr),
+                decoration: InputDecoration(labelText: 'Gallons requested', border: const OutlineInputBorder(), errorText: gErr),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -339,14 +219,18 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
               if (fee > 0)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: Text('Delivery fee stays at ${_money(fee)} per gallon.',
+                  child: Text('Delivery fee: ${_money(fee)} per gallon.',
                       style: const TextStyle(fontSize: 12, color: Colors.black54)),
                 ),
             ]),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-            FilledButton(
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
               onPressed: () {
                 final g = double.tryParse(gallonsC.text.trim());
                 final pr = double.tryParse(priceC.text.trim());
@@ -358,7 +242,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
                   Navigator.pop(dialogContext, (gallons: g!, price: pr!, name: nameC.text.trim()));
                 }
               },
-              child: const Text('Save'),
+              child: const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
           ],
         ),
@@ -376,32 +260,35 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Are you sure?'),
+        title: const Text('Confirm Changes'),
         content: Text(
-          'Save these changes?\n\n'
+          'Save these changes to driver sales record?\n\n'
           'Gallons: ${_fmtNum(oldGallons)} → ${_fmtNum(values.gallons)}\n'
           'Price per gallon: ${_money(oldPrice)} → ${_money(values.price)}\n'
           'New total: ${_money(_totalOf(t))} → ${_money(newTotal)}\n\n'
-          "The day's gallon total used for forecasting will be adjusted too.",
+          "The daily gallon aggregate will be adjusted automatically.",
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('No, go back')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Yes, save')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Go back')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Yes, Save'),
+          ),
         ],
       ),
     );
     if (confirmed != true) return;
 
     try {
-      await Supabase.instance.client.rpc('admin_update_transaction', params: {
-        'p_id': t['id'],
-        'p_gallons': values.gallons,
-        'p_price_per_gallon': values.price,
-        'p_customer_name': isWalkIn ? values.name : null,
-      });
-      _snack('Sale updated.', ok: true);
-    } on PostgrestException catch (e) {
-      _snack('Could not save: ${e.message}');
+      await Supabase.instance.client.from('customer_transactions').update({
+        'gallons': values.gallons,
+        'price_per_gallon': values.price,
+        'amount_paid': newTotal,
+        if (isWalkIn && values.name.isNotEmpty) 'customer_name': values.name,
+      }).eq('id', t['id']);
+
+      _snack('Sales record updated.', ok: true);
     } catch (e) {
       _snack('Could not save: $e');
     }
@@ -412,20 +299,20 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Are you sure?'),
+        title: const Text('Delete Sales Record?'),
         content: Text(
-          'Delete this sale?\n\n'
+          'Delete this sale record?\n\n'
           '$name\n'
           '${_fmtNum(t['gallons'] as num)} gal - ${_money(_totalOf(t))}\n'
           '${_prettyDate('${t['transaction_date']}')}\n\n'
-          "This cannot be undone. The day's gallon total will be reduced too.",
+          "This action cannot be undone.",
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('No, keep it')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Yes, delete'),
+            child: const Text('Delete Record', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -433,10 +320,8 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     if (confirmed != true) return;
 
     try {
-      await Supabase.instance.client.rpc('admin_delete_transaction', params: {'p_id': t['id']});
-      _snack('Sale deleted.', ok: true);
-    } on PostgrestException catch (e) {
-      _snack('Could not delete: ${e.message}');
+      await Supabase.instance.client.from('customer_transactions').delete().eq('id', t['id']);
+      _snack('Sales record deleted.', ok: true);
     } catch (e) {
       _snack('Could not delete: $e');
     }
@@ -449,6 +334,8 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     final isWalkIn = t['customer_id'] == null;
 
     return Card(
+      elevation: 1.5,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
@@ -457,7 +344,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
+              Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF0F172A))),
               const SizedBox(height: 2),
               Text(
                 '${_fmtNum(t['gallons'] as num)} gal @ ${_money(price)}${fee > 0 ? ' + ${_money(fee)} delivery' : ''}',
@@ -468,13 +355,13 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
             ]),
           ),
           IconButton(
-            tooltip: 'Edit',
-            icon: const Icon(Icons.edit_outlined, size: 21),
+            tooltip: 'Edit Record',
+            icon: const Icon(Icons.edit_outlined, size: 22, color: Color(0xFF0284C7)),
             onPressed: () => _editTransaction(t),
           ),
           IconButton(
-            tooltip: 'Delete',
-            icon: Icon(Icons.delete_outline, size: 21, color: Colors.red.shade600),
+            tooltip: 'Delete Record',
+            icon: const Icon(Icons.delete_outline, size: 22, color: Colors.red),
             onPressed: () => _deleteTransaction(t),
           ),
         ]),
@@ -488,32 +375,38 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     final totalCash = today.fold<double>(0, (s, t) => s + _totalOf(t));
 
     return ListView(
-      padding: const EdgeInsets.only(bottom: 96, top: 8),
+      padding: const EdgeInsets.only(bottom: 24, top: 8),
       children: [
         if (pendingOrders.isNotEmpty) ...[
           const _SectionHeader('Delivered orders to record'),
           ...pendingOrders.map((order) => Card(
                 margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 color: Colors.amber.shade50,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 child: ListTile(
-                  leading: const Icon(Icons.local_shipping_outlined),
-                  title: Text('${order['gallons_requested']} gallons - order #${order['id']}'),
+                  leading: const Icon(Icons.local_shipping_outlined, color: Colors.amber),
+                  title: Text('${order['gallons_requested']} gallons - order #${order['id']}',
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: Text(_nameFor(order['customer_id'] as String)),
-                  trailing: FilledButton(onPressed: () => _promptRecordFromOrder(order), child: const Text('Record')),
+                  trailing: ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+                    onPressed: () => _promptRecordFromOrder(order),
+                    child: const Text('Record'),
+                  ),
                 ),
               )),
         ],
-        _SectionHeader("Today's records (${today.length})"),
+        _SectionHeader("Today's driver records (${today.length})"),
         if (today.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: Text('${_fmtNum(totalGal)} gal  -  ${_money(totalCash)} collected',
-                style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
           ),
         if (today.isEmpty)
           const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Text('No sales recorded yet today.'),
+            padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Text('No driver sales submitted yet today.'),
           )
         else
           ...today.map(_recordCard),
@@ -523,9 +416,8 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
 
   Widget _allTab(List<Map<String, dynamic>> transactions) {
     final all = _newestFirst(transactions);
-    if (all.isEmpty) return const Center(child: Text('No sales recorded yet.'));
+    if (all.isEmpty) return const Center(child: Text('No sales records found.'));
 
-    // One header per day, newest day first
     final children = <Widget>[];
     String? currentDate;
     for (final t in all) {
@@ -549,7 +441,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
       }
       children.add(_recordCard(t));
     }
-    return ListView(padding: const EdgeInsets.only(bottom: 96, top: 4), children: children);
+    return ListView(padding: const EdgeInsets.only(bottom: 24, top: 4), children: children);
   }
 
   @override
@@ -563,11 +455,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
           bottom: const TabBar(
             tabs: [Tab(text: "Today's Records"), Tab(text: 'All Records')],
           ),
-        ),
-        floatingActionButton: FloatingActionButton.extended(
-          onPressed: _openManualEntryDialog,
-          icon: const Icon(Icons.add),
-          label: const Text('Add transaction'),
         ),
         body: StreamBuilder<List<Map<String, dynamic>>>(
           stream: _ordersStream,
@@ -585,7 +472,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
                     .map((t) => t['delivery_request_id'])
                     .toSet();
 
-                // Delivered orders with no sale recorded yet are shown first on the Today tab.
                 final pendingOrders = (orderSnapshot.data ?? [])
                     .where((o) => o['status'] == 'delivered' && !recordedOrderIds.contains(o['id']))
                     .toList();

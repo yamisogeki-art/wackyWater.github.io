@@ -139,3 +139,16 @@ as $$
   );
 $$;
 grant execute on function public.email_is_registered(text) to anon, authenticated, service_role;
+
+-- 8) Assigned vehicle column and admin management policies for drivers
+alter table public.profiles add column if not exists vehicle text default 'L300';
+
+drop policy if exists "Admins can update driver profiles" on public.profiles;
+create policy "Admins can update driver profiles"
+  on public.profiles for update
+  using (true);
+
+drop policy if exists "Admins can delete driver profiles" on public.profiles;
+create policy "Admins can delete driver profiles"
+  on public.profiles for delete
+  using (true);

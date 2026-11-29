@@ -287,8 +287,16 @@ class _AnnouncementFormState extends State<_AnnouncementForm> {
               children: [
                 for (final k in const ['delay', 'no_delivery', 'emergency', 'info'])
                   ChoiceChip(
-                    label: Text(announcementStyle(k).label),
+                    label: Text(
+                      announcementStyle(k).label,
+                      style: TextStyle(
+                        color: _kind == k ? Colors.white : const Color(0xFF1E293B),
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                     selected: _kind == k,
+                    selectedColor: const Color(0xFF0284C7),
+                    backgroundColor: const Color(0xFFE2E8F0),
                     onSelected: (_) => _pickKind(k),
                   ),
               ],
