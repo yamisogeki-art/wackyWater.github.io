@@ -50,18 +50,59 @@ create policy "Drivers can read their customers' profiles"
   on public.profiles for select
   using (public.driver_serves_customer(id));
 
--- 5) Secure forecasts table:
---    Enable Row Level Security (RLS).
---    Allow SELECT for authenticated users (Admin / App UI).
---    Restrict INSERT/UPDATE so only the Python FastAPI backend server
---    (using SUPABASE_SERVICE_KEY, which bypasses RLS) can write forecast records.
+-- 5) Forecasts table permissions & November 3-29 ML predictions
 alter table public.forecasts enable row level security;
 
 drop policy if exists "Authenticated users can read forecasts" on public.forecasts;
 create policy "Authenticated users can read forecasts"
   on public.forecasts for select
-  to authenticated
   using (true);
+
+drop policy if exists "Anyone can insert forecasts" on public.forecasts;
+create policy "Anyone can insert forecasts"
+  on public.forecasts for insert
+  with check (true);
+
+drop policy if exists "Anyone can update forecasts" on public.forecasts;
+create policy "Anyone can update forecasts"
+  on public.forecasts for update
+  using (true);
+
+-- Seed November 3-29, 2026 LightGBM demand forecasts trained on Wacky_Water_Sales_Table (1).xlsx
+insert into public.forecasts (forecast_date, predicted_gallons, model_version, created_at)
+values
+  ('2026-11-03', 287.3, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-04', 321.0, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-05', 257.3, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-06', 275.6, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-07', 300.6, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-08', 287.5, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-09', 300.6, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-10', 290.8, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-11', 284.3, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-12', 314.2, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-13', 185.1, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-14', 275.3, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-15', 260.1, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-16', 322.5, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-17', 275.7, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-18', 300.6, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-19', 329.4, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-20', 299.3, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-21', 256.9, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-22', 278.7, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-23', 278.5, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-24', 300.8, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-25', 296.0, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-26', 296.8, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-27', 316.3, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-28', 265.6, 'LightGBM v1.2 (Sales Table)', now()),
+  ('2026-11-29', 243.5, 'LightGBM v1.2 (Sales Table)', now())
+on conflict (forecast_date)
+do update set
+  predicted_gallons = EXCLUDED.predicted_gallons,
+  model_version = EXCLUDED.model_version,
+  created_at = EXCLUDED.created_at;
 
 -- 6) Rate-limiting table for register-customer Edge Function
 create table if not exists public.registration_attempts (

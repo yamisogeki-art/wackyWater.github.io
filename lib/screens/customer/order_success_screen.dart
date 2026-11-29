@@ -9,7 +9,6 @@ class OrderSuccessScreen extends StatelessWidget {
   final double estimatedTotal;
   final String orderId;
   final double deliveryFeePerGallon;
-  final double? deliveryFee;
 
   const OrderSuccessScreen({
     super.key,
@@ -19,10 +18,7 @@ class OrderSuccessScreen extends StatelessWidget {
     required this.estimatedTotal,
     required this.orderId,
     this.deliveryFeePerGallon = 0,
-    this.deliveryFee,
   });
-
-  double get effectiveDeliveryFee => deliveryFee ?? (gallons * deliveryFeePerGallon);
 
   @override
   Widget build(BuildContext context) {
@@ -75,8 +71,10 @@ class OrderSuccessScreen extends StatelessWidget {
                     _row('Gallons', '$gallons ${gallons == 1 ? 'gallon' : 'gallons'}'),
                     _row('Water Type', waterType == 'mineral' ? 'Mineral' : 'Purified'),
                     _row('Price per Gallon', '₱${pricePerGallon.toStringAsFixed(2)}'),
-                    if (effectiveDeliveryFee > 0)
-                      _row('Delivery Fee', '₱${effectiveDeliveryFee.toStringAsFixed(2)}'),
+                    if (deliveryFeePerGallon > 0)
+                      _row('Delivery Fee',
+                          '₱${(gallons * deliveryFeePerGallon).toStringAsFixed(2)}',
+                          note: '(₱${deliveryFeePerGallon.toStringAsFixed(2)} per gallon)'),
                     _row('Total Price', '₱${estimatedTotal.toStringAsFixed(2)}'),
                     _row(
                       'Estimated Delivery',

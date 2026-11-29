@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../widgets/announcement_banner.dart';
+import '../../services/delivery_fee_service.dart';
 
 import '../../constants/pricing.dart';
 import '../../theme/app_colors.dart';
@@ -30,13 +31,16 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
   dynamic _selectedAddressId;
 
   double get _pricePerGallon => pricePerGallonFor(_waterType);
-  double get _deliveryFee => deliveryFeeForArea(_addressLabel);
-  double get _subtotal => _gallons * _pricePerGallon;
-  double get _totalPrice => _subtotal + _deliveryFee;
+
+  double _deliveryFee = 0; // pesos per gallon, set by the admin
+  double get _totalPrice => _gallons * (_pricePerGallon + _deliveryFee);
 
   @override
   void initState() {
     super.initState();
+    DeliveryFeeService.fetch().then((v) {
+      if (mounted) setState(() => _deliveryFee = v);
+    });
   }
 
   Future<void> _selectAddress() async {
@@ -86,7 +90,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
               waterType: _waterType,
               pricePerGallon: _pricePerGallon,
               estimatedTotal: _totalPrice,
-              deliveryFee: _deliveryFee,
+              deliveryFeePerGallon: _deliveryFee,
               orderId: response['id'].toString(),
             ),
           ),
@@ -211,33 +215,25 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Subtotal', style: TextStyle(fontSize: 15, color: AppColors.textMuted)),
+                        const Text('Price per Gallon', style: TextStyle(fontSize: 16, color: AppColors.textMuted)),
                         Text(
-                          '₱${_subtotal.toStringAsFixed(2)}',
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                          '₱${_pricePerGallon.toStringAsFixed(2)}',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Delivery Fee', style: TextStyle(fontSize: 15, color: AppColors.textMuted)),
-                            Text(
-                              deliveryTierLabelForArea(_addressLabel),
-                              style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
-                            ),
-                          ],
-                        ),
-                        Text(
-                          '₱${_deliveryFee.toStringAsFixed(2)}',
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                        ),
-                      ],
-                    ),
+                    if (_deliveryFee > 0) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('Delivery Fee (₱${_deliveryFee.toStringAsFixed(2)} per gallon)',
+                              style: const TextStyle(fontSize: 14, color: AppColors.textMuted)),
+                          Text('₱${(_gallons * _deliveryFee).toStringAsFixed(2)}',
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
