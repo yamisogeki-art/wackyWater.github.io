@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../widgets/confirm_logout.dart';
+
 import '../../services/driver_location_service.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/confirm_logout.dart';
 
 class DriverProfileTab extends StatefulWidget {
   const DriverProfileTab({super.key});
@@ -15,7 +16,7 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
   final _locationService = DriverLocationService();
   String? _fullName;
   String? _phone;
-  bool _isOnline = false;
+  String? _vehicle;
   bool _isLoading = true;
 
   String? get _email => Supabase.instance.client.auth.currentUser?.email;
@@ -36,7 +37,7 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
     try {
       final row = await Supabase.instance.client
           .from('profiles')
-          .select('full_name, phone')
+          .select('full_name, phone, vehicle')
           .eq('id', user.id)
           .maybeSingle();
 
@@ -44,6 +45,7 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
         setState(() {
           _fullName = row?['full_name'] as String?;
           _phone = row?['phone'] as String?;
+          _vehicle = row?['vehicle'] as String?;
           _isLoading = false;
         });
       }
@@ -60,10 +62,108 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
           const SnackBar(content: Text('Location permission is required to go online.')),
         );
       }
-      if (mounted) setState(() => _isOnline = ok);
     } else {
       await _locationService.stop();
-      if (mounted) setState(() => _isOnline = false);
+    }
+  }
+
+  Future<void> _editPhone() async {
+    final phoneC = TextEditingController(text: _phone ?? '');
+    final newPhone = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Update Contact Phone'),
+        content: TextField(
+          controller: phoneC,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(
+            labelText: 'Phone Number',
+            hintText: 'e.g. 09171234567',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, null),
+            child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(dialogContext, phoneC.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    phoneC.dispose();
+
+    if (newPhone == null || !mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Are you sure you want to proceed?'),
+        content: Text('Save new phone number "${newPhone.isEmpty ? 'None' : newPhone}"?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user != null) {
+        await Supabase.instance.client
+            .from('profiles')
+            .update({'phone': newPhone.isEmpty ? null : newPhone}).eq('id', user.id);
+        _loadProfile();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(backgroundColor: Color(0xFF10B981), content: Text('Phone number updated successfully.')),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _deletePhone() async {
+    if (_phone == null || _phone!.isEmpty) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Are you sure you want to proceed?'),
+        content: const Text('Delete your contact phone number?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete Phone'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user != null) {
+        await Supabase.instance.client.from('profiles').update({'phone': null}).eq('id', user.id);
+        _loadProfile();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(backgroundColor: Colors.red, content: Text('Phone number removed.')),
+          );
+        }
+      }
     }
   }
 
@@ -96,10 +196,10 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
                   const SizedBox(height: 10),
                   CircleAvatar(
                     radius: 40,
-                    backgroundColor: const Color(0xFFEFF6FF),
+                    backgroundColor: const Color(0xFF0284C7),
                     child: Text(
                       driverName[0].toUpperCase(),
-                      style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: AppColors.primary),
+                      style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -114,53 +214,58 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
                   const SizedBox(height: 20),
 
                   // Online status toggle card
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
+                  ValueListenableBuilder<bool>(
+                    valueListenable: DriverLocationService.driverOnlineState,
+                    builder: (context, isOnline, _) {
+                      return Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: _isOnline ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                Icons.my_location,
-                                color: _isOnline ? const Color(0xFF16A34A) : Colors.grey,
-                                size: 22,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            Row(
                               children: [
-                                Text(
-                                  _isOnline ? 'Online & Location Active' : 'Offline',
-                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: isOnline ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.my_location,
+                                    color: isOnline ? const Color(0xFF16A34A) : Colors.grey,
+                                    size: 22,
+                                  ),
                                 ),
-                                const Text(
-                                  'Share live position with dispatch',
-                                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                const SizedBox(width: 12),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      isOnline ? 'Online & Location Active' : 'Offline',
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                    ),
+                                    const Text(
+                                      'Share live position with dispatch',
+                                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
+                            Switch(
+                              value: isOnline,
+                              activeTrackColor: const Color(0xFF16A34A),
+                              onChanged: _toggleOnline,
+                            ),
                           ],
                         ),
-                        Switch(
-                          value: _isOnline,
-                          activeTrackColor: const Color(0xFF16A34A),
-                          onChanged: _toggleOnline,
-                        ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
 
                   const SizedBox(height: 16),
@@ -173,17 +278,18 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
-                    child: const Row(
+                    child: Row(
                       children: [
-                        Icon(Icons.local_shipping_outlined, color: AppColors.primary, size: 24),
-                        SizedBox(width: 14),
+                        const Icon(Icons.local_shipping_outlined, color: AppColors.primary, size: 24),
+                        const SizedBox(width: 14),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('Assigned Vehicle', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                              SizedBox(height: 2),
-                              Text('L300 Water Delivery Truck', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                              const Text('Assigned Vehicle', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                              const SizedBox(height: 2),
+                              Text(_vehicle ?? 'L300 Water Truck',
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                             ],
                           ),
                         ),
@@ -193,7 +299,7 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
 
                   const SizedBox(height: 16),
 
-                  // Phone number card
+                  // Phone number card with Edit & Delete options
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -218,6 +324,17 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
                             ],
                           ),
                         ),
+                        IconButton(
+                          tooltip: 'Edit Phone',
+                          icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
+                          onPressed: _editPhone,
+                        ),
+                        if (_phone != null && _phone!.isNotEmpty)
+                          IconButton(
+                            tooltip: 'Delete Phone',
+                            icon: const Icon(Icons.delete_outline, color: Colors.red),
+                            onPressed: _deletePhone,
+                          ),
                       ],
                     ),
                   ),

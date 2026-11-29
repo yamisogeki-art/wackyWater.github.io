@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -6,11 +7,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// `driver_locations` table. Admin's map screen subscribes to that
 /// table via Supabase realtime, so every update here shows up live on
 /// the admin side within a second or two.
-///
-/// One row per driver (upsert on driver_id), not a full history log -
-/// this is "where is this driver right now", not a trip log. Add a
-/// separate `driver_location_history` table later if you need replay.
 class DriverLocationService {
+  static final ValueNotifier<bool> driverOnlineState = ValueNotifier<bool>(false);
+
   StreamSubscription<Position>? _positionSub;
   bool get isTracking => _positionSub != null;
 
@@ -26,23 +25,30 @@ class DriverLocationService {
   }
 
   /// Starts broadcasting location. Call when the driver toggles "online".
-  /// Returns false if location permission/service isn't available.
   Future<bool> start() async {
-    if (isTracking) return true;
+    if (isTracking) {
+      driverOnlineState.value = true;
+      return true;
+    }
 
     final granted = await _ensurePermission();
-    if (!granted) return false;
+    if (!granted) {
+      driverOnlineState.value = false;
+      return false;
+    }
 
     final driverId = Supabase.instance.client.auth.currentUser?.id;
-    if (driverId == null) return false;
+    if (driverId == null) {
+      driverOnlineState.value = false;
+      return false;
+    }
 
     const settings = LocationSettings(
       accuracy: LocationAccuracy.high,
-      distanceFilter: 20, // only push an update after moving 20m+
+      distanceFilter: 20, // push an update after moving 20m+
     );
 
-    _positionSub =
-        Geolocator.getPositionStream(locationSettings: settings).listen(
+    _positionSub = Geolocator.getPositionStream(locationSettings: settings).listen(
       (position) async {
         await Supabase.instance.client.from('driver_locations').upsert({
           'driver_id': driverId,
@@ -52,13 +58,11 @@ class DriverLocationService {
         });
       },
     );
+
+    driverOnlineState.value = true;
     return true;
   }
 
-  /// One-shot "where am I right now" lookup for screens that need the
-  /// driver's position (distance to each stop, routing). Asks for location
-  /// permission if it hasn't been granted yet. Returns null if location is
-  /// off or denied.
   static Future<Position?> currentPosition() async {
     try {
       if (!await Geolocator.isLocationServiceEnabled()) return null;
@@ -77,9 +81,10 @@ class DriverLocationService {
     }
   }
 
-  /// Stops broadcasting. Call when the driver toggles "offline" or logs out.
+  /// Stops broadcasting location. Resets online status upon explicit toggle or logout.
   Future<void> stop() async {
     await _positionSub?.cancel();
     _positionSub = null;
+    driverOnlineState.value = false;
   }
 }

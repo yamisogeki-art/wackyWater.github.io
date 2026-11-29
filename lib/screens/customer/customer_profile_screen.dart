@@ -6,7 +6,6 @@ import '../../theme/app_colors.dart';
 import '../../utils/validators.dart';
 import 'household_info_screen.dart';
 import 'saved_locations_screen.dart';
-import 'track_order_screen.dart';
 
 /// "Profile" tab from the mockup's bottom navigation: who's signed in,
 /// shortcuts to household info / saved locations / order tracking, the
@@ -145,11 +144,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                   icon: Icons.location_on_outlined,
                   title: 'Delivery Locations',
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SavedLocationsScreen())),
-                ),
-                _tile(
-                  icon: Icons.pin_drop_outlined,
-                  title: 'Track My Order',
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TrackOrderScreen())),
                 ),
                 _tile(
                   icon: Icons.phone_outlined,

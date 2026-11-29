@@ -12,7 +12,6 @@ import 'driver_history_tab.dart';
 import 'driver_profile_tab.dart';
 import 'driver_route_screen.dart';
 import 'driver_transaction_records_tab.dart';
-import 'driver_assign_orders_screen.dart';
 
 class DriverHomeScreen extends StatefulWidget {
   const DriverHomeScreen({super.key});
@@ -25,7 +24,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   int _currentIndex = 0;
   final _locationService = DriverLocationService();
   final _stops = DriverStopsController();
-  bool _isOnline = false;
   bool _isToggling = false;
 
   @override
@@ -36,7 +34,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   @override
   void dispose() {
-    _locationService.stop();
     _stops.dispose();
     super.dispose();
   }
@@ -51,20 +48,12 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
           const SnackBar(content: Text('Location permission is required to go online.')),
         );
       }
-      if (mounted) {
-        setState(() {
-          _isOnline = started;
-          _isToggling = false;
-        });
-      }
     } else {
       await _locationService.stop();
-      if (mounted) {
-        setState(() {
-          _isOnline = false;
-          _isToggling = false;
-        });
-      }
+    }
+
+    if (mounted) {
+      setState(() => _isToggling = false);
     }
   }
 
@@ -91,11 +80,25 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               ),
             ),
             const Divider(),
-            SwitchListTile(
-              title: const Text('Go online', style: TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: const Text('Share live location with admin & customers'),
-              value: _isOnline,
-              onChanged: _isToggling ? null : _toggleOnline,
+            ValueListenableBuilder<bool>(
+              valueListenable: DriverLocationService.driverOnlineState,
+              builder: (context, isOnline, _) {
+                return SwitchListTile(
+                  title: const Text('Go Online', style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Share live location continuously'),
+                  value: isOnline,
+                  onChanged: _isToggling ? null : _toggleOnline,
+                );
+              },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.warning_amber_rounded, color: Colors.red),
+              title: const Text('Report Emergency', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w700)),
+              onTap: () {
+                Navigator.pop(context);
+                showEmergencyReportSheet(context);
+              },
             ),
             const Spacer(),
             ListTile(
@@ -124,24 +127,29 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Widget _statDivider() => const SizedBox(height: 44, child: VerticalDivider(width: 1, color: AppColors.border));
 
   Widget _onlinePill() {
-    final color = _isOnline ? AppColors.successGreen : AppColors.textMuted;
-    return GestureDetector(
-      onTap: _isToggling ? null : () => _toggleOnline(!_isOnline),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: _isOnline ? AppColors.successBg : AppColors.panelGray,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-            const SizedBox(width: 6),
-            Text(_isOnline ? 'Online' : 'Offline', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
-          ],
-        ),
-      ),
+    return ValueListenableBuilder<bool>(
+      valueListenable: DriverLocationService.driverOnlineState,
+      builder: (context, isOnline, _) {
+        final color = isOnline ? AppColors.successGreen : AppColors.textMuted;
+        return GestureDetector(
+          onTap: _isToggling ? null : () => _toggleOnline(!isOnline),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: isOnline ? AppColors.successBg : AppColors.panelGray,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+                const SizedBox(width: 6),
+                Text(isOnline ? 'Online' : 'Offline', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -352,28 +360,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       drawer: _drawer(),
-      // Big red button that is always on screen
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'driver-emergency',
-        backgroundColor: Colors.red.shade700,
-        foregroundColor: Colors.white,
-        elevation: 6,
-        onPressed: () => showEmergencyReportSheet(context),
-        icon: const Icon(Icons.warning_amber_rounded, size: 28),
-        label: const Text('EMERGENCY', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 0.8, fontSize: 15)),
-      ),
       appBar: AppBar(
         title: const Text('Daily Driver Deliveries'),
         actions: [
-          Container(
-            margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-            decoration: BoxDecoration(color: Colors.red.shade700, borderRadius: BorderRadius.circular(10)),
-            child: IconButton(
-              tooltip: 'Report an emergency',
-              icon: const Icon(Icons.warning_amber_rounded, color: Colors.white),
-              onPressed: () => showEmergencyReportSheet(context),
-            ),
-          ),
           AnimatedBuilder(
             animation: _stops,
             builder: (context, _) => IconButton(
@@ -401,7 +390,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         onRefresh: _stops.refreshPosition,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           children: [
             _summaryCard(),
             const SizedBox(height: 20),

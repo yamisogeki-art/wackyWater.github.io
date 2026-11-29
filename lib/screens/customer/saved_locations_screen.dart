@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -243,8 +242,118 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
     }
   }
 
-  Future<void> _deleteLocation(dynamic id) async {
-    await Supabase.instance.client.from('customer_addresses').delete().eq('id', id);
+  Future<void> _confirmDeleteLocation(Map<String, dynamic> addr) async {
+    final label = addr['label'] ?? 'Location';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Delete Saved Location?'),
+        content: Text('Are you sure you want to proceed?\n\nDeleting "$label" cannot be undone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await Supabase.instance.client.from('customer_addresses').delete().eq('id', addr['id']);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(backgroundColor: Colors.red, content: Text('Location deleted.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmEditLocation(Map<String, dynamic> addr) async {
+    final labelC = TextEditingController(text: addr['label'] ?? '');
+    String selectedArea = addr['area'] ?? serviceableAreas.first;
+    if (!serviceableAreas.contains(selectedArea)) {
+      selectedArea = serviceableAreas.first;
+    }
+
+    final edited = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Edit Saved Location'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: labelC,
+                  decoration: const InputDecoration(labelText: 'Location Label', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedArea,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Barangay / Area', border: OutlineInputBorder()),
+                  items: serviceableAreas.map((a) => DropdownMenuItem(value: a, child: Text(a))).toList(),
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => selectedArea = v);
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Save Edits', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (edited == true && mounted) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Are you sure you want to proceed?'),
+          content: Text('Save changes to "${labelC.text.trim()}" ($selectedArea)?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Confirm', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed == true) {
+        await Supabase.instance.client.from('customer_addresses').update({
+          'label': labelC.text.trim(),
+          'area': selectedArea,
+        }).eq('id', addr['id']);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(backgroundColor: Color(0xFF10B981), content: Text('Location updated successfully.')),
+          );
+        }
+      }
+    }
+    labelC.dispose();
   }
 
   @override
@@ -376,9 +485,18 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                           }
                         }
                       },
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () => _deleteLocation(addr['id']),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, color: Color(0xFF0284C7)),
+                            onPressed: () => _confirmEditLocation(addr),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline, color: Colors.red),
+                            onPressed: () => _confirmDeleteLocation(addr),
+                          ),
+                        ],
                       ),
                     );
                   },

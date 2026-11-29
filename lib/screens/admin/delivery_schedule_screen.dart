@@ -1,25 +1,15 @@
 import 'package:flutter/material.dart';
-import 'admin_drawer.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../services/forecast_service.dart';
 
-/// Builds today's delivery route from pending customer orders, area by
-/// area, so the driver always goes where the real, current demand is -
-/// not a forecast guess.
+import '../../constants/service_areas.dart';
+import '../../services/forecast_service.dart';
+import 'admin_drawer.dart';
+
+/// Admin & Driver: Barangay Delivery Scheduling & Priority Engine
 ///
-/// Priority rules (highest to lowest):
-///   1. Area has 3+ pending orders AND hasn't been delivered to in the
-///      last 3 days (or ever) - high demand, overdue.
-///   2. Area hasn't been delivered to in the last 3 days (or ever),
-///      regardless of order count - just overdue.
-///   3. Everything else - served recently, normal cycle.
-///
-/// Orders are pulled area-by-area in that priority order and added to
-/// today's route until the running total would exceed 800 gallons (the
-/// top of the daily target band). Anything that doesn't fit stays
-/// `pending` in `delivery_requests` - it isn't lost, it's automatically
-/// reconsidered (and likely bumped to a higher tier, since its area
-/// stays "overdue") the next time this screen builds a route.
+/// Priority 1 (Highest) — Active Order + 3-Day Barangay Due: Active order in barangay unvisited for 3+ days.
+/// Priority 2 (Medium)  — 3-Day Barangay Due Only: Barangay unvisited for 3+ days without active customer orders.
+/// Priority 3 (Lowest)  — Active Customer Order Only: Active order in barangay visited within last 3 days.
 class DeliveryScheduleScreen extends StatefulWidget {
   const DeliveryScheduleScreen({super.key});
 
@@ -30,14 +20,12 @@ class DeliveryScheduleScreen extends StatefulWidget {
 class _DeliveryScheduleScreenState extends State<DeliveryScheduleScreen> {
   static const int _minTargetGallons = 400;
   static const int _maxTargetGallons = 800;
-  static const int _manyOrdersThreshold = 3;
   static const int _overdueDays = 3;
 
   bool _isLoading = true;
   String? _errorMessage;
 
-  List<_RoutedOrder> _todaysRoute = [];
-  List<_RoutedOrder> _deferred = [];
+  List<_BarangayScheduleItem> _scheduleItems = [];
   double _todaysTotalGallons = 0;
   List<Map<String, dynamic>> _customers = [];
 
@@ -60,9 +48,9 @@ class _DeliveryScheduleScreenState extends State<DeliveryScheduleScreen> {
 
   String _nameFor(String customerId) {
     final match = _customers.where((c) => c['id'] == customerId);
-    if (match.isEmpty) return customerId.substring(0, 8);
+    if (match.isEmpty) return customerId.length > 8 ? customerId.substring(0, 8) : customerId;
     final name = match.first['full_name'] as String?;
-    return (name != null && name.trim().isNotEmpty) ? name : customerId.substring(0, 8);
+    return (name != null && name.trim().isNotEmpty) ? name : (customerId.length > 8 ? customerId.substring(0, 8) : customerId);
   }
 
   Future<void> _buildSchedule() async {
@@ -83,7 +71,7 @@ class _DeliveryScheduleScreenState extends State<DeliveryScheduleScreen> {
         }
       } catch (_) {}
 
-      // Pending orders, each carrying its address's area via the FK join.
+      // Active pending orders with customer addresses
       final pendingRaw = await Supabase.instance.client
           .from('delivery_requests')
           .select('id, customer_id, address_id, gallons_requested, requested_at, '
@@ -91,8 +79,7 @@ class _DeliveryScheduleScreenState extends State<DeliveryScheduleScreen> {
           .eq('status', 'pending')
           .order('requested_at');
 
-      // Delivery history, joined through to the area it served, so we can
-      // tell how recently each area was actually delivered to.
+      // Delivery history
       final historyRaw = await Supabase.instance.client
           .from('customer_transactions')
           .select('transaction_date, delivery_requests(address_id, customer_addresses(area))');
@@ -100,131 +87,144 @@ class _DeliveryScheduleScreenState extends State<DeliveryScheduleScreen> {
       final pending = List<Map<String, dynamic>>.from(pendingRaw);
       final history = List<Map<String, dynamic>>.from(historyRaw);
 
-      // Last-served date per area, from delivery-linked transactions only
-      // (walk-in/manual transactions aren't tied to a route area).
-      final lastServed = <String, DateTime>{};
+      // Track last-served timestamp per barangay
+      final lastServedMap = <String, DateTime>{};
       for (final row in history) {
         final deliveryRequest = row['delivery_requests'];
         if (deliveryRequest == null) continue;
         final area = deliveryRequest['customer_addresses']?['area'] as String?;
-        if (area == null) continue;
+        if (area == null || area.trim().isEmpty) continue;
         final date = DateTime.tryParse(row['transaction_date'] as String);
         if (date == null) continue;
-        if (!lastServed.containsKey(area) || date.isAfter(lastServed[area]!)) {
-          lastServed[area] = date;
+        final cleanArea = area.trim();
+        if (!lastServedMap.containsKey(cleanArea) || date.isAfter(lastServedMap[cleanArea]!)) {
+          lastServedMap[cleanArea] = date;
         }
       }
 
-      // Group pending orders by area.
-      final byArea = <String, List<Map<String, dynamic>>>{};
+      // Group active orders by barangay
+      final pendingByBarangay = <String, List<Map<String, dynamic>>>{};
       for (final order in pending) {
         final area = (order['customer_addresses']?['area'] as String?)?.trim();
-        final key = (area == null || area.isEmpty) ? 'Unassigned area' : area;
-        byArea.putIfAbsent(key, () => []).add(order);
+        final key = (area == null || area.isEmpty) ? 'Unassigned Barangay' : area;
+        pendingByBarangay.putIfAbsent(key, () => []).add(order);
       }
+
+      // Build comprehensive list across all serviceable barangays + unassigned active orders
+      final allKnownBarangays = <String>{
+        ...serviceableAreas,
+        ...pendingByBarangay.keys,
+        ...lastServedMap.keys,
+      };
 
       final today = DateTime.now();
-      int daysSince(String area) {
-        final last = lastServed[area];
-        if (last == null) return 1 << 30; // never served - treat as far overdue
-        return today.difference(last).inDays;
-      }
+      final scheduleList = <_BarangayScheduleItem>[];
+      var runningVolume = 0.0;
 
-      int tierFor(String area, int orderCount) {
-        final overdue = daysSince(area) >= _overdueDays;
-        if (orderCount >= _manyOrdersThreshold && overdue) return 2;
-        if (overdue) return 1;
-        return 0;
-      }
+      for (final barangay in allKnownBarangays) {
+        final activeOrders = pendingByBarangay[barangay] ?? [];
+        final lastServedDate = lastServedMap[barangay];
+        final daysUnvisited = lastServedDate == null ? 9999 : today.difference(lastServedDate).inDays;
+        final is3DayDue = daysUnvisited >= _overdueDays;
+        final hasActiveOrder = activeOrders.isNotEmpty;
 
-      // One priority-ordered list: area tier first, then order count
-      // within tier, then oldest request first within an area.
-      final areaEntries = byArea.entries.toList()
-        ..sort((a, b) {
-          final tierA = tierFor(a.key, a.value.length);
-          final tierB = tierFor(b.key, b.value.length);
-          if (tierA != tierB) return tierB.compareTo(tierA);
-          return b.value.length.compareTo(a.value.length);
-        });
+        // Skip barangays with no active orders AND delivered within last 3 days
+        if (!hasActiveOrder && !is3DayDue) continue;
 
-      final prioritized = <_RoutedOrder>[];
-      for (final entry in areaEntries) {
-        final area = entry.key;
-        final orders = [...entry.value]
-          ..sort((a, b) => (a['requested_at'] as String).compareTo(b['requested_at'] as String));
-        final tier = tierFor(area, orders.length);
-        for (final order in orders) {
-          prioritized.add(_RoutedOrder(
-            id: order['id'],
-            customerId: order['customer_id'] as String,
-            area: area,
-            gallons: (order['gallons_requested'] as num).toDouble(),
-            tier: tier,
-            daysSinceAreaServed: daysSince(area),
-            orderCountInArea: orders.length,
-          ));
-        }
-      }
-
-      // Fill today's route up to the target ceiling; overflow is deferred.
-      final route = <_RoutedOrder>[];
-      final deferred = <_RoutedOrder>[];
-      var cumulative = 0.0;
-      for (final order in prioritized) {
-        if (cumulative + order.gallons <= _maxTargetGallons) {
-          route.add(order);
-          cumulative += order.gallons;
+        int priorityTier;
+        if (hasActiveOrder && is3DayDue) {
+          priorityTier = 1; // Priority 1: Active Order + 3-Day Barangay Due
+        } else if (is3DayDue) {
+          priorityTier = 2; // Priority 2: 3-Day Barangay Due Only
         } else {
-          deferred.add(order);
+          priorityTier = 3; // Priority 3: Active Customer Order Only
         }
+
+        double totalGallons = 0;
+        for (final o in activeOrders) {
+          totalGallons += (o['gallons_requested'] as num?)?.toDouble() ?? 0;
+        }
+
+        runningVolume += totalGallons;
+
+        scheduleList.add(_BarangayScheduleItem(
+          barangay: barangay,
+          priorityTier: priorityTier,
+          daysUnvisited: daysUnvisited,
+          activeOrders: activeOrders,
+          totalGallons: totalGallons,
+          lastServedDate: lastServedDate,
+        ));
       }
+
+      // Sort strictly by Priority Tier (1 -> 2 -> 3), then days unvisited (descending), then gallon volume (descending)
+      scheduleList.sort((a, b) {
+        if (a.priorityTier != b.priorityTier) return a.priorityTier.compareTo(b.priorityTier);
+        if (a.daysUnvisited != b.daysUnvisited) return b.daysUnvisited.compareTo(a.daysUnvisited);
+        return b.totalGallons.compareTo(a.totalGallons);
+      });
 
       if (mounted) {
         setState(() {
-          _todaysRoute = route;
-          _deferred = deferred;
-          _todaysTotalGallons = cumulative;
+          _scheduleItems = scheduleList;
+          _todaysTotalGallons = runningVolume;
           _isLoading = false;
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _errorMessage = 'Failed to build schedule: $e';
+          _errorMessage = 'Failed to generate delivery schedule: $e';
           _isLoading = false;
         });
       }
     }
   }
 
-  String _tierLabel(int tier) {
-    switch (tier) {
-      case 2:
-        return 'High priority - many orders, overdue';
-      case 1:
-        return 'Priority - overdue for delivery';
-      default:
-        return 'Normal cycle';
-    }
-  }
+  Widget _priorityBadge(int tier) {
+    String label;
+    Color bg;
+    Color fg;
 
-  Color _tierColor(int tier) {
     switch (tier) {
-      case 2:
-        return Colors.red.shade50;
       case 1:
-        return Colors.amber.shade50;
+        label = 'PRIORITY 1: Active Order + 3-Day Due';
+        bg = const Color(0xFFFEE2E2);
+        fg = const Color(0xFF991B1B);
+        break;
+      case 2:
+        label = 'PRIORITY 2: 3-Day Barangay Due Only';
+        bg = const Color(0xFFFEF3C7);
+        fg = const Color(0xFF92400E);
+        break;
+      case 3:
       default:
-        return Colors.grey.shade100;
+        label = 'PRIORITY 3: Active Order Only';
+        bg = const Color(0xFFE0F2FE);
+        fg = const Color(0xFF075985);
+        break;
     }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: fg),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       drawer: const AdminDrawer(selected: AdminNav.schedule),
+      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text('Delivery schedule'),
+        title: const Text('Barangay Delivery Schedule'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -236,88 +236,123 @@ class _DeliveryScheduleScreenState extends State<DeliveryScheduleScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _errorMessage != null
-          ? Center(child: Text(_errorMessage!))
-          : ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _TargetGauge(
-            total: _todaysTotalGallons,
-            min: _minTargetGallons.toDouble(),
-            max: _maxTargetGallons.toDouble(),
-            predicted: _predictedGallons,
-            modelVersion: _modelVersion,
-          ),
-          const SizedBox(height: 20),
-          Text("Today's route (${_todaysRoute.length} stops)",
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          if (_todaysRoute.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text('No pending orders to route right now.'),
-            )
-          else
-            ..._todaysRoute.map((o) => Card(
-              color: _tierColor(o.tier),
-              margin: const EdgeInsets.symmetric(vertical: 4),
-              child: ListTile(
-                title: Text('${_nameFor(o.customerId)} - ${o.gallons.toStringAsFixed(0)} gal'),
-                subtitle: Text(
-                  '${o.area} - ${_tierLabel(o.tier)}\n'
-                      '${o.orderCountInArea} order(s) in area - '
-                      '${o.daysSinceAreaServed > 1000 ? 'never served' : '${o.daysSinceAreaServed}d since last delivery'}',
+              ? Center(child: Text(_errorMessage!))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    _TargetGauge(
+                      total: _todaysTotalGallons,
+                      min: _minTargetGallons.toDouble(),
+                      max: _maxTargetGallons.toDouble(),
+                      predicted: _predictedGallons,
+                      modelVersion: _modelVersion,
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      'Prioritized Barangay Queue (${_scheduleItems.length} Barangays)',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                    ),
+                    const SizedBox(height: 8),
+                    if (_scheduleItems.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 16),
+                        child: Center(
+                          child: Text(
+                            'All barangays delivered within last 3 days and no active orders.',
+                            style: TextStyle(color: Color(0xFF64748B)),
+                          ),
+                        ),
+                      )
+                    else
+                      ..._scheduleItems.map((item) {
+                        final unvisitedStr = item.daysUnvisited >= 999
+                            ? 'Never delivered'
+                            : '${item.daysUnvisited} days since last delivery';
+
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: item.priorityTier == 1
+                                  ? const Color(0xFFFCA5A5)
+                                  : (item.priorityTier == 2 ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0)),
+                              width: item.priorityTier == 1 ? 1.5 : 1,
+                            ),
+                            boxShadow: const [
+                              BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2)),
+                            ],
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        item.barangay,
+                                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                      ),
+                                    ),
+                                    _priorityBadge(item.priorityTier),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.schedule, size: 14, color: Color(0xFF64748B)),
+                                    const SizedBox(width: 4),
+                                    Text(unvisitedStr, style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+                                    const Spacer(),
+                                    if (item.totalGallons > 0)
+                                      Text(
+                                        '${item.activeOrders.length} Order(s) • ${item.totalGallons.toInt()} Gal',
+                                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0284C7)),
+                                      ),
+                                  ],
+                                ),
+                                if (item.activeOrders.isNotEmpty) ...[
+                                  const Divider(height: 16),
+                                  ...item.activeOrders.map((ord) {
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 2),
+                                      child: Text(
+                                        '• ${_nameFor(ord['customer_id'] as String)}: ${ord['gallons_requested']} Gal',
+                                        style: const TextStyle(fontSize: 12, color: Color(0xFF334155)),
+                                      ),
+                                    );
+                                  }),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                  ],
                 ),
-                isThreeLine: true,
-              ),
-            )),
-          if (_deferred.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            Text('Deferred to next schedule (${_deferred.length})',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.bold)),
-            const Text(
-              "Over today's 800-gallon target - stays pending and will be "
-                  're-prioritized automatically next time the route is built.',
-              style: TextStyle(color: Colors.grey, fontSize: 12),
-            ),
-            const SizedBox(height: 8),
-            ..._deferred.map((o) => Card(
-              margin: const EdgeInsets.symmetric(vertical: 4),
-              child: ListTile(
-                leading: const Icon(Icons.schedule_outlined),
-                title: Text('${_nameFor(o.customerId)} - ${o.gallons.toStringAsFixed(0)} gal'),
-                subtitle: Text(o.area),
-              ),
-            )),
-          ],
-        ],
-      ),
     );
   }
 }
 
-class _RoutedOrder {
-  final dynamic id;
-  final String customerId;
-  final String area;
-  final double gallons;
-  final int tier;
-  final int daysSinceAreaServed;
-  final int orderCountInArea;
+class _BarangayScheduleItem {
+  final String barangay;
+  final int priorityTier;
+  final int daysUnvisited;
+  final List<Map<String, dynamic>> activeOrders;
+  final double totalGallons;
+  final DateTime? lastServedDate;
 
-  _RoutedOrder({
-    required this.id,
-    required this.customerId,
-    required this.area,
-    required this.gallons,
-    required this.tier,
-    required this.daysSinceAreaServed,
-    required this.orderCountInArea,
+  _BarangayScheduleItem({
+    required this.barangay,
+    required this.priorityTier,
+    required this.daysUnvisited,
+    required this.activeOrders,
+    required this.totalGallons,
+    this.lastServedDate,
   });
 }
 
@@ -341,6 +376,8 @@ class _TargetGauge extends StatelessWidget {
     final fraction = (total / max).clamp(0.0, 1.0);
     final belowMin = total < min;
     return Card(
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -351,21 +388,21 @@ class _TargetGauge extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    "Today's planned volume: ${total.toStringAsFixed(0)} gal",
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    "Today's Planned Volume: ${total.toStringAsFixed(0)} gal",
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5),
                   ),
                 ),
                 Text(
                   'Target ${min.toStringAsFixed(0)}-${max.toStringAsFixed(0)} gal',
-                  style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w500),
+                  style: const TextStyle(fontSize: 12, color: Colors.grey, fontWeight: FontWeight.w600),
                 ),
               ],
             ),
             if (predicted != null) ...[
               const SizedBox(height: 4),
               Text(
-                'Predicted demand: ${predicted!.toStringAsFixed(0)} gal (${modelVersion ?? 'LightGBM'})',
-                style: TextStyle(fontSize: 12, color: Colors.blue.shade700, fontWeight: FontWeight.w500),
+                'Predicted Demand: ${predicted!.toStringAsFixed(0)} gal (${modelVersion ?? 'LightGBM'})',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF0284C7), fontWeight: FontWeight.bold),
               ),
             ],
             const SizedBox(height: 10),
@@ -377,12 +414,8 @@ class _TargetGauge extends StatelessWidget {
                     value: fraction,
                     minHeight: 14,
                     backgroundColor: Colors.grey.shade200,
-                    color: belowMin ? Colors.orange : Colors.green,
+                    color: belowMin ? Colors.orange : const Color(0xFF10B981),
                   ),
-                ),
-                Positioned(
-                  left: (min / max) * (MediaQuery.of(context).size.width - 64),
-                  child: Container(width: 2, height: 14, color: Colors.black45),
                 ),
               ],
             ),
@@ -394,8 +427,8 @@ class _TargetGauge extends StatelessWidget {
               )
             else
               const Text(
-                'Within target range.',
-                style: TextStyle(color: Colors.green, fontSize: 12),
+                'Within target delivery range.',
+                style: TextStyle(color: Color(0xFF15803D), fontSize: 12, fontWeight: FontWeight.w600),
               ),
           ],
         ),

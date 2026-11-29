@@ -11,7 +11,6 @@ import 'ml_training_screen.dart';
 import 'order_history_screen.dart';
 import 'order_water_screen.dart';
 import 'saved_locations_screen.dart';
-import 'track_order_screen.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   const CustomerHomeScreen({super.key});
@@ -144,15 +143,6 @@ class _HomeDashboardState extends State<HomeDashboard> {
                 subtitle: 'Order your water refill now',
                 icon: Icons.local_shipping,
                 onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderWaterScreen())),
-              ),
-              const SizedBox(height: 16),
-              _buildActionCard(
-                context,
-                title: 'Track My Order',
-                subtitle: 'See your driver on the map',
-                icon: Icons.pin_drop_outlined,
-                color: AppColors.driverAccent,
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TrackOrderScreen())),
               ),
               const SizedBox(height: 16),
               _buildActionCard(

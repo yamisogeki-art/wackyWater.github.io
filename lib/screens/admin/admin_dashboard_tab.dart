@@ -314,24 +314,6 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
               ),
             ),
           ),
-          StreamBuilder<List<Map<String, dynamic>>>(
-            stream: _openAlerts,
-            builder: (context, snap) {
-              final open = snap.data?.length ?? 0;
-              return IconButton(
-                tooltip: 'Emergency reports',
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const AdminEmergencyReportsScreen()),
-                ),
-                icon: Badge(
-                  isLabelVisible: open > 0,
-                  label: Text('$open'),
-                  child: const Icon(Icons.notifications_none_rounded),
-                ),
-              );
-            },
-          ),
           PopupMenuButton<String>(
             onSelected: (v) {
               if (v == 'refresh') _runForecast();
@@ -789,8 +771,12 @@ class _Card extends StatelessWidget {
         Row(children: [
           if (leadingIcon != null) ...[
             Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: const Color(0xFFE3EBFA), shape: BoxShape.circle),
+              width: 34,
+              height: 34,
+              decoration: const BoxDecoration(
+                color: Color(0xFFE3EBFA),
+                shape: BoxShape.circle,
+              ),
               child: Icon(leadingIcon, size: 18, color: _blue),
             ),
             const SizedBox(width: 10),
