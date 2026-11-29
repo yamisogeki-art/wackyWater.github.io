@@ -12,6 +12,7 @@ import 'driver_history_tab.dart';
 import 'driver_profile_tab.dart';
 import 'driver_route_screen.dart';
 import 'driver_transaction_records_tab.dart';
+import 'driver_assign_orders_screen.dart';
 
 class DriverHomeScreen extends StatefulWidget {
   const DriverHomeScreen({super.key});
@@ -351,13 +352,27 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       drawer: _drawer(),
+      // Big red button that is always on screen
+      floatingActionButton: FloatingActionButton.extended(
+        heroTag: 'driver-emergency',
+        backgroundColor: Colors.red.shade700,
+        foregroundColor: Colors.white,
+        elevation: 6,
+        onPressed: () => showEmergencyReportSheet(context),
+        icon: const Icon(Icons.warning_amber_rounded, size: 28),
+        label: const Text('EMERGENCY', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 0.8, fontSize: 15)),
+      ),
       appBar: AppBar(
         title: const Text('Daily Driver Deliveries'),
         actions: [
-          IconButton(
-            tooltip: 'Report an emergency',
-            icon: const Icon(Icons.warning_amber_rounded, color: Colors.amberAccent),
-            onPressed: () => showEmergencyReportSheet(context),
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+            decoration: BoxDecoration(color: Colors.red.shade700, borderRadius: BorderRadius.circular(10)),
+            child: IconButton(
+              tooltip: 'Report an emergency',
+              icon: const Icon(Icons.warning_amber_rounded, color: Colors.white),
+              onPressed: () => showEmergencyReportSheet(context),
+            ),
           ),
           AnimatedBuilder(
             animation: _stops,
@@ -386,7 +401,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         onRefresh: _stops.refreshPosition,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
           children: [
             _summaryCard(),
             const SizedBox(height: 20),

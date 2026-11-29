@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'admin_drawer.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -70,6 +71,7 @@ class _AdminDriverMapScreenState extends State<AdminDriverMapScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      drawer: const AdminDrawer(selected: AdminNav.map),
       appBar: AppBar(
         title: const Text('Live Driver Tracking'),
         actions: [

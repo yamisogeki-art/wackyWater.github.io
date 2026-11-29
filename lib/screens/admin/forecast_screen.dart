@@ -1,4 +1,5 @@
 import 'package:fl_chart/fl_chart.dart';
+import 'admin_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../widgets/confirm_logout.dart';
@@ -83,6 +84,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      drawer: const AdminDrawer(selected: AdminNav.forecast),
       appBar: AppBar(
         title: const Text('Demand forecast'),
         actions: [

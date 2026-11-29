@@ -1,7 +1,8 @@
 // supabase/functions/register-customer/index.ts
 //
-// Creates a customer account ONLY if the neutral selfie, the smiling selfie and
-// the photo on the ID all show the same person (AWS Rekognition CompareFaces).
+// Creates a customer account ONLY if (1) the email was verified with a code and
+// (2) the neutral selfie, the smiling selfie and the photo on the ID all show the same
+// person (AWS Rekognition CompareFaces).
 //
 // Secrets required: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION
 // Optional:         KYC_MIN_ID_MATCH (default 85), KYC_MIN_SELFIE_MATCH (default 90)
@@ -27,6 +28,12 @@ const cors = {
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: cors });
+
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+const pepper = () => Deno.env.get("OTP_PEPPER") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
 function toBytes(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -65,7 +72,9 @@ Deno.serve(async (req) => {
   const idB64 = String(body.id_image ?? "");
   const selfieB64 = String(body.selfie ?? "");
   const smileB64 = String(body.selfie_smile ?? "");
+  const emailToken = String(body.email_token ?? "");
 
+  if (!emailToken) return json({ error: "Please verify your email address first." }, 403);
   if (!fullName) return json({ error: "Please enter your full name." }, 400);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     return json({ error: "Please enter a valid email address." }, 400);
@@ -86,6 +95,21 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
+
+    // 1b. The email must have been verified with a code (and not used for another account)
+    const tokenHash = await sha256Hex(`${email}:${emailToken}:${pepper()}`);
+    const { data: otpRow } = await admin
+      .from("email_otps")
+      .select("id")
+      .eq("email", email)
+      .eq("token_hash", tokenHash)
+      .not("verified_at", "is", null)
+      .is("used_at", null)
+      .gt("token_expires_at", new Date().toISOString())
+      .maybeSingle();
+    if (!otpRow) {
+      return json({ error: "Your email verification has expired. Please verify your email again." }, 403);
+    }
 
     // 2. Limit attempts per IP address (each attempt costs 3 face comparisons)
     const ip = (req.headers.get("x-forwarded-for") ?? "unknown").split(",")[0].trim();
@@ -199,6 +223,7 @@ Deno.serve(async (req) => {
       return json({ error: "Could not save your verification. Please try again." }, 500);
     }
 
+    await admin.from("email_otps").update({ used_at: new Date().toISOString() }).eq("id", otpRow.id);
     return json({ ok: true });
   } catch (e) {
     console.error("register-customer error:", e);

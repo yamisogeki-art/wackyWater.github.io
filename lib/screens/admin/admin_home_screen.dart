@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'admin_dashboard_tab.dart';
+import 'admin_drawer.dart';
 import 'admin_driver_map_screen.dart';
 import 'daily_transactions_screen.dart';
 import 'delivery_requests_screen.dart';
 import 'delivery_schedule_screen.dart';
 import 'forecast_screen.dart';
 
+/// Admin area. There is no bottom bar: every page is opened from the slide-out
+/// menu (AdminDrawer), which each page shows through its own top-left menu button.
 class AdminHomeScreen extends StatefulWidget {
   const AdminHomeScreen({super.key});
 
@@ -15,32 +19,38 @@ class AdminHomeScreen extends StatefulWidget {
 }
 
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
-  int _tabIndex = 0;
+  // Created once so each page keeps its state while you move between them.
+  final List<Widget> _pages = const [
+    AdminDashboardTab(),
+    AdminDriverMapScreen(),
+    DeliveryRequestsScreen(),
+    DeliveryScheduleScreen(),
+    DailyTransactionsScreen(),
+    ForecastScreen(),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    AdminNav.tab.value = AdminNav.dashboard; // always start on the dashboard
+  }
 
   @override
   Widget build(BuildContext context) {
-    final screens = [
-      AdminDashboardTab(onNavigateTab: (index) => setState(() => _tabIndex = index)),
-      const AdminDriverMapScreen(),
-      const DeliveryRequestsScreen(),
-      const DeliveryScheduleScreen(),
-      const DailyTransactionsScreen(),
-      const ForecastScreen(),
-    ];
-
-    return Scaffold(
-      body: IndexedStack(index: _tabIndex, children: screens),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.map_outlined), selectedIcon: Icon(Icons.map), label: 'Map'),
-          NavigationDestination(icon: Icon(Icons.list_alt_outlined), selectedIcon: Icon(Icons.list_alt), label: 'Requests'),
-          NavigationDestination(icon: Icon(Icons.route_outlined), selectedIcon: Icon(Icons.route), label: 'Schedule'),
-          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Sales'),
-          NavigationDestination(icon: Icon(Icons.show_chart_outlined), selectedIcon: Icon(Icons.show_chart), label: 'Forecast'),
-        ],
+    return PopScope(
+      // Back button: go to the dashboard first, then leave the app.
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (AdminNav.tab.value != AdminNav.dashboard) {
+          AdminNav.tab.value = AdminNav.dashboard;
+        } else {
+          SystemNavigator.pop(); // leave the app
+        }
+      },
+      child: ValueListenableBuilder<int>(
+        valueListenable: AdminNav.tab,
+        builder: (context, index, _) => Scaffold(body: IndexedStack(index: index, children: _pages)),
       ),
     );
   }

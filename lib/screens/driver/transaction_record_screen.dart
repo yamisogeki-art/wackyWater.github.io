@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../services/delivery_fee_service.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../constants/pricing.dart';
@@ -51,6 +52,7 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> with 
   // Selected customer for manual entry
   String? _selectedCustomerId;
   bool _isWalkIn = false; // sale to someone without an app account
+  double _deliveryFee = 0; // per gallon; only charged on delivery orders
   List<Map<String, dynamic>> _customerProfiles = [];
 
   // Real-time lookup caches for related customer profiles, addresses, and delivery requests
@@ -110,6 +112,11 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> with 
   @override
   void initState() {
     super.initState();
+    if (widget.stop != null) {
+      DeliveryFeeService.fetch().then((v) {
+        if (mounted) setState(() => _deliveryFee = v);
+      });
+    }
 
     final name = widget.customerName ?? widget.stop?.name ?? '';
     final loc = widget.location ?? widget.stop?.addressLine ?? '';
@@ -157,7 +164,9 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> with 
   }
 
   double get _pricePerGallon => pricePerGallonFor(_waterType);
-  double get _totalPrice => _quantity * _pricePerGallon;
+  /// Delivery orders carry the per-gallon delivery fee; walk-in and manual sales do not.
+  double get _feeForThisSale => widget.stop != null ? _deliveryFee : 0;
+  double get _totalPrice => _quantity * (_pricePerGallon + _feeForThisSale);
 
   /// Loads missing customer names and locations if not directly present in customer_transactions
   Future<void> _ensureMetadataLoaded(List<Map<String, dynamic>> rawTxList) async {
@@ -1006,7 +1015,8 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> with 
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Total Price:', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A))),
+                    Text(_feeForThisSale > 0 ? 'Total (incl. delivery fee):' : 'Total Price:',
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A))),
                     Text('₱${_totalPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF1E3A8A))),
                   ],
                 ),

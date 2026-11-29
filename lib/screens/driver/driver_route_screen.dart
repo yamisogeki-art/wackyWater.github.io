@@ -10,6 +10,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/stop_badge.dart';
 import 'delivery_details_screen.dart';
+import 'emergency_report_sheet.dart';
 import 'driver_enroute_screen.dart';
 
 /// "Customer Location (Driver)": the driver's stops as numbered pins joined by
@@ -439,6 +440,18 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
                       ),
                     MarkerLayer(markers: _markers()),
                   ],
+                ),
+                Positioned(
+                  top: 12,
+                  right: 12,
+                  child: FloatingActionButton.extended(
+                    heroTag: 'route-emergency',
+                    backgroundColor: Colors.red.shade700,
+                    foregroundColor: Colors.white,
+                    onPressed: () => showEmergencyReportSheet(context),
+                    icon: const Icon(Icons.warning_amber_rounded),
+                    label: const Text('EMERGENCY', style: TextStyle(fontWeight: FontWeight.w900)),
+                  ),
                 ),
                 Positioned(
                   top: 12,

@@ -4,10 +4,11 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../services/delivery_fee_service.dart';
 import '../../services/forecast_service.dart';
 import '../../widgets/confirm_logout.dart';
 import 'admin_announcements_screen.dart';
-import 'admin_drivers_screen.dart';
+import 'admin_drawer.dart';
 import 'admin_emergency_reports_screen.dart';
 
 /// How many gallons one delivery trip carries. Used only for the "Estimated Trips" figure.
@@ -118,9 +119,7 @@ class _DashboardData {
 
 /// Admin dashboard: forecast cards, demand chart, delivery plan, accuracy and history.
 class AdminDashboardTab extends StatefulWidget {
-  /// Switches the bottom tab: 1 Map, 2 Requests, 3 Schedule, 4 Sales, 5 Forecast.
-  final ValueChanged<int> onNavigateTab;
-  const AdminDashboardTab({super.key, required this.onNavigateTab});
+  const AdminDashboardTab({super.key});
 
   @override
   State<AdminDashboardTab> createState() => _AdminDashboardTabState();
@@ -204,14 +203,79 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
     } catch (_) {}
   }
 
-  void _go(int tab) {
-    Navigator.pop(context);
-    widget.onNavigateTab(tab);
-  }
+  Future<void> _editFee() async {
+    final current = await DeliveryFeeService.fetch(refresh: true);
+    if (!mounted) return;
+    final controller = TextEditingController(text: current.toStringAsFixed(2));
+    String? error;
 
-  void _push(Widget screen) {
-    Navigator.pop(context);
-    Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+    final value = await showDialog<double>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialog) => AlertDialog(
+          title: const Text('Delivery fee per gallon'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Charged on every gallon delivered.\nExample: ₱2.00 per gallon x 5 gallons = ₱10.00 delivery fee.',
+                style: TextStyle(fontSize: 12.5)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                prefixText: '₱ ',
+                labelText: 'Fee per gallon',
+                border: const OutlineInputBorder(),
+                errorText: error,
+              ),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                final v = double.tryParse(controller.text.trim());
+                if (v == null || v < 0 || v > 100) {
+                  setDialog(() => error = 'Enter an amount from 0 to 100');
+                  return;
+                }
+                Navigator.pop(dialogContext, v);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    if (value == null || !mounted) return;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Are you sure?'),
+        content: Text('Change the delivery fee from ₱${current.toStringAsFixed(2)} to ₱${value.toStringAsFixed(2)} per gallon?\n\n'
+            'New orders and deliveries will use the new fee. Past sales are not changed.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('No, go back')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Yes, change it')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    try {
+      await DeliveryFeeService.save(value);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          backgroundColor: const Color(0xFF10B981),
+          content: Text('Delivery fee is now ₱${value.toStringAsFixed(2)} per gallon.'),
+        ));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save: $e')));
+      }
+    }
   }
 
   Future<void> _logout() async {
@@ -226,7 +290,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _pageBg,
-      drawer: _drawer(),
+      drawer: const AdminDrawer(selected: AdminNav.dashboard),
       appBar: AppBar(
         backgroundColor: Colors.white,
         foregroundColor: _ink,
@@ -238,6 +302,18 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
           style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, height: 1.2, letterSpacing: 0.3),
         ),
         actions: [
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+            decoration: BoxDecoration(color: const Color(0xFFEA580C), borderRadius: BorderRadius.circular(10)),
+            child: IconButton(
+              tooltip: 'Announce to customers',
+              icon: const Icon(Icons.campaign, color: Colors.white),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AdminAnnouncementsScreen()),
+              ),
+            ),
+          ),
           StreamBuilder<List<Map<String, dynamic>>>(
             stream: _openAlerts,
             builder: (context, snap) {
@@ -259,10 +335,12 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
           PopupMenuButton<String>(
             onSelected: (v) {
               if (v == 'refresh') _runForecast();
+              if (v == 'fee') _editFee();
               if (v == 'logout') _logout();
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'refresh', child: Text('Refresh forecast')),
+              PopupMenuItem(value: 'fee', child: Text('Delivery fee per gallon')),
               PopupMenuItem(value: 'logout', child: Text('Log out')),
             ],
             child: const Padding(
@@ -335,6 +413,34 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
               ],
             ),
           ),
+        Material(
+          color: const Color(0xFFEA580C),
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AdminAnnouncementsScreen()),
+            ),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(children: [
+                Icon(Icons.campaign, color: Colors.white, size: 30),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('ANNOUNCE TO CUSTOMERS',
+                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14.5, letterSpacing: 0.4)),
+                    SizedBox(height: 2),
+                    Text('Delays, no delivery, emergencies', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                  ]),
+                ),
+                Icon(Icons.arrow_forward_rounded, color: Colors.white),
+              ]),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
         Row(children: [
           Expanded(
             child: _Kpi(
@@ -657,75 +763,6 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
           ),
         ],
       ]),
-    );
-  }
-
-  // ---------------------------------------------------------------- drawer
-
-  Widget _drawer() {
-    Widget item(IconData icon, String label, VoidCallback onTap, {bool selected = false}) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          child: Material(
-            color: selected ? _blue : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: onTap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                child: Row(children: [
-                  Icon(icon, color: Colors.white, size: 21),
-                  const SizedBox(width: 14),
-                  Text(label, style: const TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w600)),
-                ]),
-              ),
-            ),
-          ),
-        );
-
-    return Drawer(
-      backgroundColor: _navy,
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
-              child: Row(children: [
-                Container(
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(color: _blue, borderRadius: BorderRadius.circular(12)),
-                  child: const Icon(Icons.water_drop, color: Colors.white, size: 28),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('WACKY WATER', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 18, height: 1.1)),
-                    Text('DELIVERY & REFILLING', style: TextStyle(color: Color(0xFF9FB6D6), fontSize: 10, letterSpacing: 0.6)),
-                  ]),
-                ),
-              ]),
-            ),
-            const Divider(color: Color(0xFF12385C), height: 1),
-            const SizedBox(height: 8),
-            item(Icons.dashboard_outlined, 'Dashboard', () => Navigator.pop(context), selected: true),
-            item(Icons.show_chart, 'Forecasting', () => _go(5)),
-            item(Icons.local_shipping_outlined, 'Delivery Operations', () => _go(3)),
-            item(Icons.description_outlined, 'Reports', () => _go(4)),
-            const Padding(padding: EdgeInsets.symmetric(vertical: 8, horizontal: 16), child: Divider(color: Color(0xFF12385C))),
-            item(Icons.badge_outlined, 'Drivers', () => _push(const AdminDriversScreen())),
-            item(Icons.warning_amber_rounded, 'Emergency Reports', () => _push(const AdminEmergencyReportsScreen())),
-            item(Icons.campaign_outlined, 'Announcements', () => _push(const AdminAnnouncementsScreen())),
-            const Spacer(),
-            item(Icons.logout, 'Log out', () {
-              Navigator.pop(context);
-              _logout();
-            }),
-            const SizedBox(height: 12),
-          ],
-        ),
-      ),
     );
   }
 }

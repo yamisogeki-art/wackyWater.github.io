@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../widgets/logout_confirm.dart';
+import '../../widgets/confirm_logout.dart';
 import 'admin_announcements_screen.dart';
 import 'admin_drivers_screen.dart';
 import 'admin_emergency_reports_screen.dart';

@@ -19,6 +19,15 @@ class RegisterResult {
   const RegisterResult(this.ok, this.message);
 }
 
+/// Result of sending or checking an email verification code.
+class OtpResult {
+  final bool ok;
+  final String message;
+  final String? token; // proof of a verified email (only after a correct code)
+  final int? waitSeconds; // set when the server asks to wait before sending again
+  const OtpResult(this.ok, this.message, {this.token, this.waitSeconds});
+}
+
 enum FaceChallenge { neutral, smile, idPhoto }
 
 class KycService {
@@ -100,9 +109,11 @@ class KycService {
     required File idImage,
     required File selfie,
     required File smileSelfie,
+    required String emailToken,
   }) async {
     try {
       final res = await _sb.functions.invoke('register-customer', body: {
+        'email_token': emailToken,
         'full_name': fullName,
         'email': email,
         'password': password,
@@ -118,6 +129,41 @@ class KycService {
     } catch (_) {
       return const RegisterResult(false, 'Could not reach the server. Check your connection and try again.');
     }
+  }
+
+  // ---------------------------------------------------------------
+  // Email verification code (sent to the customer's inbox)
+  // ---------------------------------------------------------------
+  static Future<OtpResult> sendEmailOtp(String email) async {
+    try {
+      final res = await _sb.functions.invoke('send-email-otp', body: {'email': email});
+      if (res.status >= 200 && res.status < 300) return const OtpResult(true, '');
+      return OtpResult(false, _errorFrom(res.data), waitSeconds: _waitFrom(res.data));
+    } on FunctionException catch (e) {
+      return OtpResult(false, _errorFrom(e.details), waitSeconds: _waitFrom(e.details));
+    } catch (_) {
+      return const OtpResult(false, 'Could not reach the server. Check your connection and try again.');
+    }
+  }
+
+  static Future<OtpResult> verifyEmailOtp(String email, String code) async {
+    try {
+      final res = await _sb.functions.invoke('verify-email-otp', body: {'email': email, 'code': code});
+      final data = res.data;
+      if (res.status >= 200 && res.status < 300 && data is Map && data['token'] is String) {
+        return OtpResult(true, '', token: data['token'] as String);
+      }
+      return OtpResult(false, _errorFrom(data));
+    } on FunctionException catch (e) {
+      return OtpResult(false, _errorFrom(e.details));
+    } catch (_) {
+      return const OtpResult(false, 'Could not reach the server. Check your connection and try again.');
+    }
+  }
+
+  static int? _waitFrom(dynamic data) {
+    if (data is Map && data['wait_seconds'] is num) return (data['wait_seconds'] as num).toInt();
+    return null;
   }
 
   static String _errorFrom(dynamic data) {

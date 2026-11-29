@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../widgets/announcement_banner.dart';
+
 import '../../constants/pricing.dart';
 import '../../theme/app_colors.dart';
 import 'order_success_screen.dart';
@@ -32,6 +33,11 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
   double get _deliveryFee => deliveryFeeForArea(_addressLabel);
   double get _subtotal => _gallons * _pricePerGallon;
   double get _totalPrice => _subtotal + _deliveryFee;
+
+  @override
+  void initState() {
+    super.initState();
+  }
 
   Future<void> _selectAddress() async {
     final result = await Navigator.push<Map<String, dynamic>>(
@@ -79,8 +85,8 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
               gallons: _gallons,
               waterType: _waterType,
               pricePerGallon: _pricePerGallon,
-              deliveryFee: _deliveryFee,
               estimatedTotal: _totalPrice,
+              deliveryFee: _deliveryFee,
               orderId: response['id'].toString(),
             ),
           ),

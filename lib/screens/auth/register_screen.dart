@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../services/kyc_service.dart';
 import '../../utils/validators.dart';
@@ -31,7 +33,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _confirmController = TextEditingController();
   final _picker = ImagePicker();
 
-  int _step = 0; // 0 = account, 1 = ID, 2 = face
+  int _step = 0; // 0 = account, 1 = email code, 2 = ID, 3 = face
+
+  // Email verification
+  final _codeController = TextEditingController();
+  String? _emailToken; // proof that the email was verified
+  String? _verifiedEmail;
+  int _cooldown = 0; // seconds before a new code can be requested
+  Timer? _cooldownTimer;
   bool _isLoading = false;
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
@@ -53,6 +62,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   void dispose() {
+    _cooldownTimer?.cancel();
+    _codeController.dispose();
     _passwordController.removeListener(_onPasswordChanged);
     _nameController.dispose();
     _emailController.dispose();
@@ -74,16 +85,100 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   // ---------------- Step navigation ----------------
 
-  void _nextFromAccount() {
+  Future<void> _nextFromAccount() async {
     if (!_formKey.currentState!.validate()) return;
     if (!_isPasswordStrong) {
       setState(() => _errorMessage =
           'Please meet all strong password requirements before continuing.');
       return;
     }
+
+    final email = _emailController.text.trim().toLowerCase();
+
+    // Already verified this exact email earlier: no need to send another code.
+    if (_emailToken != null && _verifiedEmail == email) {
+      setState(() {
+        _errorMessage = null;
+        _step = 2;
+      });
+      return;
+    }
+
     setState(() {
+      _isLoading = true;
       _errorMessage = null;
-      _step = 1;
+    });
+    final result = await KycService.sendEmailOtp(email);
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (!result.ok) {
+      setState(() => _errorMessage = result.message);
+      if (result.waitSeconds != null) _startCooldown(result.waitSeconds!);
+      return;
+    }
+    _codeController.clear();
+    _startCooldown(60);
+    setState(() => _step = 1);
+  }
+
+  void _startCooldown(int seconds) {
+    _cooldownTimer?.cancel();
+    setState(() => _cooldown = seconds);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() => _cooldown = _cooldown - 1);
+      if (_cooldown <= 0) timer.cancel();
+    });
+  }
+
+  Future<void> _resendCode() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    final result = await KycService.sendEmailOtp(_emailController.text.trim().toLowerCase());
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+    if (!result.ok) {
+      setState(() => _errorMessage = result.message);
+      if (result.waitSeconds != null) _startCooldown(result.waitSeconds!);
+      return;
+    }
+    _codeController.clear();
+    _startCooldown(60);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('A new code was sent to your email.')),
+    );
+  }
+
+  Future<void> _verifyCode() async {
+    final code = _codeController.text.trim();
+    if (code.length != 6) {
+      setState(() => _errorMessage = 'Enter the 6-digit code from your email.');
+      return;
+    }
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    final email = _emailController.text.trim().toLowerCase();
+    final result = await KycService.verifyEmailOtp(email, code);
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (!result.ok) {
+      setState(() => _errorMessage = result.message);
+      return;
+    }
+    setState(() {
+      _emailToken = result.token;
+      _verifiedEmail = email;
+      _errorMessage = null;
+      _step = 2;
     });
   }
 
@@ -94,7 +189,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
     setState(() {
       _errorMessage = null;
-      _step = 2;
+      _step = 3;
     });
   }
 
@@ -104,7 +199,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     } else {
       setState(() {
         _errorMessage = null;
-        _step--;
+        // From the ID step, go back to the account form (the email code step is already done).
+        _step = _step == 2 ? 0 : _step - 1;
       });
     }
   }
@@ -187,7 +283,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     // The server compares the neutral face, the smiling face and the ID photo,
     // and only creates the account if all of them show the same person.
+    final token = _emailToken;
+    if (token == null) {
+      setState(() {
+        _isLoading = false;
+        _step = 0;
+        _errorMessage = 'Please verify your email first.';
+      });
+      return;
+    }
+
     final result = await KycService.registerCustomer(
+      emailToken: token,
       fullName: _nameController.text.trim(),
       email: _emailController.text.trim(),
       password: _passwordController.text,
@@ -201,7 +308,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
     setState(() => _isLoading = false);
 
     if (!result.ok) {
-      setState(() => _errorMessage = result.message);
+      final expired = result.message.toLowerCase().contains('verify your email');
+      setState(() {
+        _errorMessage = result.message;
+        if (expired) {
+          _emailToken = null;
+          _verifiedEmail = null;
+          _step = 0;
+        }
+      });
       return;
     }
 
@@ -287,9 +402,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Widget _stepIndicator() {
-    const labels = ['Account', 'ID', 'Face'];
+    const labels = ['Account', 'Email', 'ID', 'Face'];
     return Row(
-      children: List.generate(3, (i) {
+      children: List.generate(4, (i) {
         final active = i <= _step;
         return Expanded(
           child: Column(
@@ -458,9 +573,63 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ),
           if (_errorMessage != null) _errorText(),
           const SizedBox(height: 24),
-          _primaryButton('Next: Upload ID', _nextFromAccount),
+          _primaryButton('Next: Verify Email', _nextFromAccount),
         ],
       ),
+    );
+  }
+
+  Widget _emailStep() {
+    final email = _emailController.text.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Icon(Icons.mark_email_read_outlined, size: 56, color: _primary),
+        const SizedBox(height: 14),
+        Text(
+          'We sent a 6-digit code to\n$email\nEnter it below to confirm this is your email.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Color(0xFF475569), fontSize: 13.5, height: 1.4),
+        ),
+        const SizedBox(height: 22),
+        TextField(
+          controller: _codeController,
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.center,
+          maxLength: 6,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: 12),
+          decoration: const InputDecoration(
+            counterText: '',
+            hintText: '------',
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+          ),
+          onSubmitted: (_) => _verifyCode(),
+        ),
+        if (_errorMessage != null) _errorText(),
+        const SizedBox(height: 20),
+        _primaryButton('Verify email', _verifyCode),
+        const SizedBox(height: 8),
+        Center(
+          child: TextButton(
+            onPressed: (_cooldown > 0 || _isLoading) ? null : _resendCode,
+            child: Text(_cooldown > 0 ? 'Resend code in ${_cooldown}s' : 'Resend code'),
+          ),
+        ),
+        Center(
+          child: TextButton(
+            onPressed: _isLoading ? null : () => setState(() { _step = 0; _errorMessage = null; }),
+            child: const Text('Use a different email'),
+          ),
+        ),
+        const Text(
+          'Check your spam folder if you do not see the email. The code expires in 10 minutes.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
+        ),
+      ],
     );
   }
 
@@ -566,11 +735,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final titles = ['Join Wacky Water', 'Verify Your ID', 'Face Verification'];
+    final titles = ['Join Wacky Water', 'Verify Your Email', 'Verify Your ID', 'Face Verification'];
     final subtitles = [
       'Create a customer account to order water refills',
-      'Step 2 of 3: identity document',
-      'Step 3 of 3: confirm it is really you',
+      'Step 2 of 4: enter the code we emailed you',
+      'Step 3 of 4: identity document',
+      'Step 4 of 4: confirm it is really you',
     ];
 
     return Scaffold(
@@ -610,8 +780,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
                 const SizedBox(height: 24),
                 if (_step == 0) _accountStep(),
-                if (_step == 1) _idStep(),
-                if (_step == 2) _faceStep(),
+                if (_step == 1) _emailStep(),
+                if (_step == 2) _idStep(),
+                if (_step == 3) _faceStep(),
                 const SizedBox(height: 14),
                 if (_step == 0)
                   TextButton(

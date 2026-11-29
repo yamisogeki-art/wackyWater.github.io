@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'emergency_report_sheet.dart';
+import '../../services/delivery_fee_service.dart';
+
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../constants/pricing.dart';
@@ -132,6 +134,7 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     final priceController = TextEditingController(text: pricePerGallonFor(waterType).toStringAsFixed(2));
     String? gallonsError;
     String? priceError;
+    final deliveryFee = await DeliveryFeeService.fetch();
 
     await showModalBottomSheet<void>(
       context: context,
@@ -183,9 +186,7 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                         controller: gallonsController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,1}'))],
-                        onChanged: (_) {
-                          if (gallonsError != null) setSheetState(() => gallonsError = null);
-                        },
+                        onChanged: (_) => setSheetState(() => gallonsError = null),
                         decoration: InputDecoration(labelText: 'Quantity (gallons)', errorText: gallonsError),
                       ),
                     ),
@@ -195,15 +196,50 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                         controller: priceController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))],
-                        onChanged: (_) {
-                          if (priceError != null) setSheetState(() => priceError = null);
-                        },
+                        onChanged: (_) => setSheetState(() => priceError = null),
                         decoration: InputDecoration(labelText: 'Price/gal (₱)', errorText: priceError),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 16),
+                Builder(builder: (_) {
+                  final g = double.tryParse(gallonsController.text.trim()) ?? 0;
+                  final pr = double.tryParse(priceController.text.trim()) ?? 0;
+                  final feeTotal = g * deliveryFee;
+                  final total = g * (pr + deliveryFee);
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Delivery fee (₱${deliveryFee.toStringAsFixed(2)} per gallon)',
+                                style: const TextStyle(fontSize: 12.5)),
+                            Text('₱${feeTotal.toStringAsFixed(2)}',
+                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Total to collect', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+                            Text('₱${total.toStringAsFixed(2)}',
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF15803D))),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                }),
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -306,8 +342,6 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     } catch (e) {
       debugPrint('Saving proof path failed: $e');
     }
-
-    if (!mounted) return;
 
     if (result.forecastSyncFailed) {
       ScaffoldMessenger.of(context).showSnackBar(

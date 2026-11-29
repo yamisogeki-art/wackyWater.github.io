@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../theme/app_colors.dart';
+
 import 'admin_drawer.dart';
 
+/// Admin: assign open orders to drivers.
+///  - "Select All" assigns every open order to one driver at once.
+///  - Otherwise, orders are assigned barangay by barangay.
+///  - Orders cannot be assigned one by one.
 class DeliveryRequestsScreen extends StatefulWidget {
   const DeliveryRequestsScreen({super.key});
 
@@ -11,140 +15,337 @@ class DeliveryRequestsScreen extends StatefulWidget {
 }
 
 class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
-  late final Stream<List<Map<String, dynamic>>> _requestsStream;
+  static const _unassigned = 'Unassigned Barangay';
+
+  final _db = Supabase.instance.client;
+  late Stream<List<Map<String, dynamic>>> _stream = _openStream();
+
   List<Map<String, dynamic>> _drivers = [];
-  final Map<dynamic, Map<String, dynamic>> _addressesCache = {};
-  final Map<String, Map<String, dynamic>> _customersCache = {};
-  bool _isLoadingDetails = false;
+  final Map<dynamic, Map<String, dynamic>> _addresses = {};
+  final Map<String, Map<String, dynamic>> _customers = {};
+  bool _loadingDetails = false;
+  bool _busy = false;
+
+  bool _selectAll = false;
+  String? _allDriverId;
+  final Map<String, String?> _groupDriver = {};
+  final Set<String> _expanded = {};
+
+  Stream<List<Map<String, dynamic>>> _openStream() =>
+      _db.from('delivery_requests').stream(primaryKey: ['id']).order('requested_at');
 
   @override
   void initState() {
     super.initState();
-    _requestsStream = Supabase.instance.client
-        .from('delivery_requests')
-        .stream(primaryKey: ['id'])
-        .order('requested_at');
     _loadDrivers();
   }
 
   Future<void> _loadDrivers() async {
     try {
-      final response = await Supabase.instance.client
-          .from('profiles')
-          .select('id, full_name, phone')
-          .eq('role', 'driver');
-      if (mounted) {
-        setState(() => _drivers = List<Map<String, dynamic>>.from(response));
-      }
+      final rows = await _db.from('profiles').select('id, full_name, phone').eq('role', 'driver').order('full_name');
+      if (mounted) setState(() => _drivers = List<Map<String, dynamic>>.from(rows));
     } catch (e) {
       debugPrint('Error loading drivers: $e');
     }
   }
 
-  Future<void> _loadMissingDetails(List<Map<String, dynamic>> requests) async {
-    final missingAddrIds = requests
+  /// Loads barangay and customer details for the orders on screen (outside of build).
+  void _ensureDetails(List<Map<String, dynamic>> orders) {
+    final addrIds = orders
         .map((r) => r['address_id'])
-        .where((id) => id != null && !_addressesCache.containsKey(id))
+        .where((id) => id != null && !_addresses.containsKey(id))
         .toSet()
         .toList();
-
-    if (missingAddrIds.isNotEmpty) {
-      try {
-        final addrs = await Supabase.instance.client
-            .from('customer_addresses')
-            .select('id, label, area')
-            .inFilter('id', missingAddrIds);
-        for (final a in List<Map<String, dynamic>>.from(addrs)) {
-          _addressesCache[a['id']] = a;
-        }
-      } catch (e) {
-        debugPrint('Error loading addresses: $e');
-      }
-    }
-
-    final missingCustIds = requests
+    final custIds = orders
         .map((r) => r['customer_id'])
         .whereType<String>()
-        .where((id) => !_customersCache.containsKey(id))
+        .where((id) => !_customers.containsKey(id))
         .toSet()
         .toList();
+    if ((addrIds.isEmpty && custIds.isEmpty) || _loadingDetails) return;
 
-    if (missingCustIds.isNotEmpty) {
+    _loadingDetails = true;
+    () async {
       try {
-        final custs = await Supabase.instance.client
-            .from('profiles')
-            .select('id, full_name, phone')
-            .inFilter('id', missingCustIds);
-        for (final c in List<Map<String, dynamic>>.from(custs)) {
-          _customersCache[c['id'] as String] = c;
+        if (addrIds.isNotEmpty) {
+          final rows = await _db.from('customer_addresses').select('id, label, area').inFilter('id', addrIds);
+          for (final a in List<Map<String, dynamic>>.from(rows)) {
+            _addresses[a['id']] = a;
+          }
+        }
+        if (custIds.isNotEmpty) {
+          final rows = await _db.from('profiles').select('id, full_name, phone').inFilter('id', custIds);
+          for (final c in List<Map<String, dynamic>>.from(rows)) {
+            _customers[c['id'] as String] = c;
+          }
         }
       } catch (e) {
-        debugPrint('Error loading customer details: $e');
+        debugPrint('Error loading order details: $e');
       }
-    }
+    }()
+        .whenComplete(() {
+      _loadingDetails = false;
+      if (mounted) setState(() {});
+    });
   }
 
-  Future<void> _assignDriverToSingleOrder(dynamic requestId, String driverId) async {
+  String _driverName(String? id) {
+    if (id == null || id.isEmpty) return 'Unassigned';
+    final m = _drivers.where((d) => d['id'] == id);
+    if (m.isNotEmpty) {
+      final n = (m.first['full_name'] as String?)?.trim();
+      if (n != null && n.isNotEmpty) return n;
+    }
+    return 'Driver';
+  }
+
+  String _areaOf(Map<String, dynamic> order) {
+    final a = (_addresses[order['address_id']]?['area'] as String?)?.trim();
+    return (a != null && a.isNotEmpty) ? a : _unassigned;
+  }
+
+  int _gallons(Map<String, dynamic> o) => (o['gallons_requested'] as num?)?.toInt() ?? 0;
+
+  /// Orders that can still be given to a driver (not on the road, not delivered).
+  bool _assignable(Map<String, dynamic> o) => o['status'] == 'pending' || o['status'] == 'assigned';
+
+  Future<void> _assign({
+    required List<Map<String, dynamic>> orders,
+    required String driverId,
+    required String label,
+  }) async {
+    final targets = orders.where(_assignable).toList();
+    if (targets.isEmpty) {
+      _snack('There are no orders to assign here.');
+      return;
+    }
+    final reassigned = targets.where((o) => o['status'] == 'assigned' && o['driver_id'] != driverId).length;
+    final gallons = targets.fold<int>(0, (s, o) => s + _gallons(o));
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Assign deliveries?'),
+        content: Text(
+          'Assign ${targets.length} order${targets.length == 1 ? '' : 's'} ($gallons gal) in $label to ${_driverName(driverId)}?'
+          '${reassigned > 0 ? '\n\n$reassigned of them are already assigned to someone else and will be moved.' : ''}',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Assign')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    setState(() => _busy = true);
     try {
-      await Supabase.instance.client.from('delivery_requests').update({
-        'driver_id': driverId,
-        'status': 'assigned',
-      }).eq('id', requestId);
-
-      if (mounted) {
-        final driverName = _driverName(driverId);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: const Color(0xFF10B981),
-            content: Text('Order assigned to Driver: $driverName'),
-          ),
-        );
+      final result = await _db.rpc('admin_assign_orders', params: {
+        'p_order_ids': targets.map((o) => o['id']).toList(),
+        'p_driver_id': driverId,
+      });
+      final saved = (result as num?)?.toInt() ?? 0;
+      if (!mounted) return;
+      if (saved == 0) {
+        _snack('Nothing was saved. The orders may have changed. Pull to refresh and try again.', error: true);
+      } else {
+        _snack('$saved order${saved == 1 ? '' : 's'} assigned to ${_driverName(driverId)}.', success: true);
+        setState(() {
+          _selectAll = false;
+          _groupDriver.clear();
+        });
       }
+    } on PostgrestException catch (e) {
+      _snack('Could not assign: ${e.message}', error: true);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to assign driver: $e')),
-        );
-      }
+      _snack('Could not assign: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _assignDriverToBarangayGroup(List<Map<String, dynamic>> ordersInBarangay, String driverId) async {
-    final ids = ordersInBarangay.map((o) => o['id']).toList();
-    if (ids.isEmpty) return;
-
-    try {
-      await Supabase.instance.client.from('delivery_requests').update({
-        'driver_id': driverId,
-        'status': 'assigned',
-      }).inFilter('id', ids);
-
-      if (mounted) {
-        final driverName = _driverName(driverId);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: const Color(0xFF10B981),
-            content: Text('Assigned all ${ids.length} orders in this barangay to Driver: $driverName!'),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed bulk assignment: $e')),
-        );
-      }
-    }
+  void _snack(String text, {bool success = false, bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: success ? const Color(0xFF10B981) : (error ? Colors.red.shade700 : null),
+      content: Text(text),
+    ));
   }
 
-  String _driverName(String? driverId) {
-    if (driverId == null || driverId.isEmpty) return 'Unassigned';
-    final match = _drivers.where((d) => d['id'] == driverId);
-    if (match.isNotEmpty) {
-      final name = match.first['full_name'] as String?;
-      if (name != null && name.trim().isNotEmpty) return name;
-    }
-    return driverId.length > 8 ? driverId.substring(0, 8) : driverId;
+  // ------------------------------------------------------------------ UI
+
+  InputDecoration _decoration(String label) => InputDecoration(
+        labelText: label,
+        isDense: true,
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      );
+
+  Widget _driverDropdown({required String? value, required ValueChanged<String?> onChanged, String label = 'Choose driver'}) {
+    return DropdownButtonFormField<String>(
+      key: ValueKey('$label-$value-${_drivers.length}'),
+      initialValue: _drivers.any((d) => d['id'] == value) ? value : null,
+      isExpanded: true,
+      decoration: _decoration(label),
+      items: [
+        for (final d in _drivers)
+          DropdownMenuItem<String>(
+            value: d['id'] as String,
+            child: Text(((d['full_name'] as String?)?.trim().isNotEmpty ?? false) ? d['full_name'] as String : 'Driver',
+                overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: _busy ? null : onChanged,
+    );
+  }
+
+  Widget _statusPill(String status) {
+    final assigned = status == 'assigned' || status == 'in_transit';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: assigned ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        status.replaceAll('_', ' ').toUpperCase(),
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+          color: assigned ? const Color(0xFF15803D) : const Color(0xFFB45309),
+        ),
+      ),
+    );
+  }
+
+  Widget _orderTile(Map<String, dynamic> req) {
+    final cust = _customers[req['customer_id']];
+    final name = (cust?['full_name'] as String?)?.trim().isNotEmpty ?? false ? cust!['full_name'] as String : 'Customer';
+    final phone = (cust?['phone'] as String?) ?? '';
+    final label = (_addresses[req['address_id']]?['label'] as String?) ?? 'Delivery address';
+    final status = req['status'] as String;
+    final driverId = req['driver_id'] as String?;
+    final orderType = req['order_type'] == 'exchange' ? 'Exchange' : 'Refill';
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFF1F5F9)))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1E293B)))),
+          _statusPill(status),
+        ]),
+        const SizedBox(height: 3),
+        Text('$label  -  ${_gallons(req)} gal ($orderType)', style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+        if (phone.isNotEmpty) Text('Phone: $phone', style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+        if (driverId != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(children: [
+              const Icon(Icons.local_shipping_outlined, size: 14, color: Color(0xFF15803D)),
+              const SizedBox(width: 4),
+              Text('Driver: ${_driverName(driverId)}', style: const TextStyle(fontSize: 12, color: Color(0xFF15803D), fontWeight: FontWeight.w600)),
+            ]),
+          ),
+      ]),
+    );
+  }
+
+  Widget _groupCard(String barangay, List<Map<String, dynamic>> orders) {
+    final gallons = orders.fold<int>(0, (s, o) => s + _gallons(o));
+    final pending = orders.where((o) => o['status'] == 'pending').length;
+    final assigned = orders.where((o) => o['status'] == 'assigned').length;
+    final inTransit = orders.where((o) => o['status'] == 'in_transit').length;
+    final open = _expanded.contains(barangay);
+    final chosen = _groupDriver[barangay];
+    final canAssign = orders.any(_assignable);
+
+    final parts = [
+      if (pending > 0) '$pending pending',
+      if (assigned > 0) '$assigned assigned',
+      if (inTransit > 0) '$inTransit on the way',
+    ];
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: const [BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2))],
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // Header: tap to show or hide the orders
+        InkWell(
+          borderRadius: BorderRadius.vertical(top: const Radius.circular(16), bottom: Radius.circular(open ? 0 : 16)),
+          onTap: () => setState(() => open ? _expanded.remove(barangay) : _expanded.add(barangay)),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.vertical(top: const Radius.circular(16), bottom: Radius.circular(open ? 0 : 16)),
+            ),
+            child: Row(children: [
+              const Icon(Icons.location_city, color: Color(0xFF0284C7), size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(barangay, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                  Text('${orders.length} ${orders.length == 1 ? 'order' : 'orders'}  -  $gallons gal'
+                      '${parts.isEmpty ? '' : '  -  ${parts.join(', ')}'}',
+                      style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                ]),
+              ),
+              IconButton(
+                tooltip: open ? 'Hide orders' : 'Show orders',
+                onPressed: () => setState(() => open ? _expanded.remove(barangay) : _expanded.add(barangay)),
+                icon: AnimatedRotation(
+                  turns: open ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 200),
+                  child: const Icon(Icons.keyboard_arrow_down_rounded, size: 28, color: Color(0xFF0284C7)),
+                ),
+              ),
+            ]),
+          ),
+        ),
+
+        // Assign this whole barangay (hidden while "Select All" is on)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: _selectAll
+              ? const Row(children: [
+                  Icon(Icons.check_circle, size: 18, color: Color(0xFF0284C7)),
+                  SizedBox(width: 6),
+                  Expanded(child: Text('Included in "Select All"', style: TextStyle(fontSize: 12.5, color: Color(0xFF0369A1), fontWeight: FontWeight.w600))),
+                ])
+              : !canAssign
+                  ? const Text('Nothing left to assign in this barangay.', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)))
+                  : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Expanded(
+                        child: _driverDropdown(
+                          value: chosen,
+                          label: 'Assign $barangay to',
+                          onChanged: (v) => setState(() => _groupDriver[barangay] = v),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        height: 46,
+                        child: FilledButton(
+                          onPressed: (_busy || chosen == null)
+                              ? null
+                              : () => _assign(orders: orders, driverId: chosen, label: barangay),
+                          child: const Text('Assign'),
+                        ),
+                      ),
+                    ]),
+        ),
+
+        if (open) ...orders.map(_orderTile),
+      ]),
+    );
   }
 
   @override
@@ -153,257 +354,114 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
       drawer: const AdminDrawer(selected: AdminNav.requests),
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text('Assign Deliveries by Barangay'),
+        title: const Text('Assign Deliveries'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh),
+            onPressed: () {
+              setState(() => _stream = _openStream());
+              _loadDrivers();
+            },
+          ),
+        ],
       ),
       body: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: _requestsStream,
+        stream: _stream,
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting && !_isLoadingDetails) {
+          if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
+          if (snapshot.hasError) {
+            return Center(child: Text("Couldn't load orders: ${snapshot.error}"));
+          }
 
-          final allRequests = snapshot.data ?? [];
-          final openRequests = allRequests.where((r) => r['status'] != 'delivered').toList();
-
-          if (openRequests.isEmpty) {
+          final open = (snapshot.data ?? []).where((r) => r['status'] != 'delivered').toList();
+          if (open.isEmpty) {
             return const Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.check_circle_outline, size: 64, color: AppColors.successGreen),
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.check_circle_outline, size: 64, color: Color(0xFF16A34A)),
                   SizedBox(height: 12),
                   Text('No open delivery requests!', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  Text('All customer orders have been completed.', style: TextStyle(color: AppColors.textMuted)),
-                ],
+                  Text('All customer orders have been completed.', style: TextStyle(color: Color(0xFF64748B))),
+                ]),
               ),
             );
           }
 
-          // Asynchronously fetch missing address/customer info
-          _loadMissingDetails(openRequests).then((_) {
-            if (mounted && !_isLoadingDetails) {
-              setState(() => _isLoadingDetails = true);
-            }
-          });
+          _ensureDetails(open);
 
-          // Group open requests by Barangay / Area
-          final Map<String, List<Map<String, dynamic>>> groupedByBarangay = {};
-          for (final req in openRequests) {
-            final addr = _addressesCache[req['address_id']];
-            final area = (addr?['area'] as String?)?.trim();
-            final barangayKey = (area != null && area.isNotEmpty) ? area : 'Unassigned Barangay';
-            groupedByBarangay.putIfAbsent(barangayKey, () => []).add(req);
+          final groups = <String, List<Map<String, dynamic>>>{};
+          for (final r in open) {
+            groups.putIfAbsent(_areaOf(r), () => []).add(r);
           }
+          final names = groups.keys.toList()..sort();
+          final assignableAll = open.where(_assignable).toList();
+          final totalGallons = open.fold<int>(0, (s, o) => s + _gallons(o));
 
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              // SELECT ALL
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE0F2FE),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFBAE6FD)),
+                  color: _selectAll ? const Color(0xFFE0F2FE) : Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _selectAll ? const Color(0xFF0284C7) : const Color(0xFFE2E8F0), width: _selectAll ? 1.5 : 1),
                 ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.info_outline, color: Color(0xFF0369A1)),
-                    const SizedBox(width: 10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
                     Expanded(
-                      child: Text(
-                        'Grouped by Barangay (${groupedByBarangay.keys.length} Areas). Select a driver to assign an entire barangay or individual order.',
-                        style: const TextStyle(fontSize: 12.5, color: Color(0xFF0369A1), fontWeight: FontWeight.w600),
-                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${open.length} open ${open.length == 1 ? 'order' : 'orders'}  -  $totalGallons gal',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                        Text('${names.length} ${names.length == 1 ? 'barangay' : 'barangays'}',
+                            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                      ]),
                     ),
-                  ],
-                ),
+                    FilterChip(
+                      avatar: Icon(_selectAll ? Icons.check_box : Icons.select_all, size: 18),
+                      label: const Text('Select All'),
+                      selected: _selectAll,
+                      onSelected: _busy ? null : (v) => setState(() => _selectAll = v),
+                    ),
+                  ]),
+                  if (_selectAll) ...[
+                    const SizedBox(height: 12),
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Expanded(
+                        child: _driverDropdown(
+                          value: _allDriverId,
+                          label: 'Assign ALL orders to',
+                          onChanged: (v) => setState(() => _allDriverId = v),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        height: 46,
+                        child: FilledButton(
+                          onPressed: (_busy || _allDriverId == null || assignableAll.isEmpty)
+                              ? null
+                              : () => _assign(orders: assignableAll, driverId: _allDriverId!, label: 'all barangays'),
+                          child: _busy
+                              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              : const Text('Assign all'),
+                        ),
+                      ),
+                    ]),
+                  ] else
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text('Tap "Select All" to give every order to one driver, or assign each barangay below.',
+                          style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                    ),
+                ]),
               ),
               const SizedBox(height: 16),
-              ...groupedByBarangay.entries.map((entry) {
-                final barangay = entry.key;
-                final orders = entry.value;
-                int barangayGallons = 0;
-                for (final o in orders) {
-                  barangayGallons += (o['gallons_requested'] as num?)?.toInt() ?? 0;
-                }
-
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 18),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                    boxShadow: const [
-                      BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2)),
-                    ],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // BARANGAY HEADER & BULK ASSIGNMENT CONTROL
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Icon(Icons.location_city, color: Color(0xFF0284C7), size: 20),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      barangay,
-                                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                                    ),
-                                  ],
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF0284C7),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Text(
-                                    '${orders.length} ${orders.length == 1 ? 'Order' : 'Orders'} ($barangayGallons Gal)',
-                                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            // Bulk Driver Assignment for whole Barangay
-                            DropdownButtonFormField<String>(
-                              decoration: InputDecoration(
-                                labelText: 'Bulk Assign Entire $barangay Route',
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                filled: true,
-                                fillColor: Colors.white,
-                                isDense: true,
-                              ),
-                              items: _drivers
-                                  .map((d) => DropdownMenuItem<String>(
-                                        value: d['id'] as String,
-                                        child: Text(
-                                          'Assign all to: ${d['full_name'] ?? (d['id'] as String).substring(0, 8)}',
-                                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                                        ),
-                                      ))
-                                  .toList(),
-                              onChanged: (driverId) {
-                                if (driverId != null) {
-                                  _assignDriverToBarangayGroup(orders, driverId);
-                                }
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // INDIVIDUAL ORDERS IN THIS BARANGAY
-                      ...orders.map((req) {
-                        final reqId = req['id'];
-                        final gallons = req['gallons_requested'];
-                        final waterType = (req['water_type'] == 'mineral' ? 'Mineral' : 'Purified');
-                        final orderType = (req['order_type'] == 'exchange' ? 'Exchange' : 'Refill');
-                        final status = req['status'] as String;
-                        final assignedDriverId = req['driver_id'] as String?;
-
-                        final cust = _customersCache[req['customer_id']];
-                        final custName = cust?['full_name'] ?? 'Customer';
-                        final custPhone = cust?['phone'] ?? '';
-
-                        final addr = _addressesCache[req['address_id']];
-                        final addrLabel = addr?['label'] ?? 'Delivery Address';
-
-                        final isAssigned = status == 'assigned' || status == 'in_transit';
-
-                        return Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: const BoxDecoration(
-                            border: Border(top: BorderSide(color: Color(0xFFF1F5F9))),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    custName,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1E293B)),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: isAssigned ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      status.toUpperCase(),
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: isAssigned ? const Color(0xFF15803D) : const Color(0xFFB45309),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '$addrLabel · $gallons Gal ($waterType - $orderType)',
-                                style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-                              ),
-                              if (custPhone.isNotEmpty) ...[
-                                const SizedBox(height: 2),
-                                Text('Phone: $custPhone', style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
-                              ],
-                              const SizedBox(height: 8),
-                              // Single Order Driver Assignment
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: DropdownButtonFormField<String>(
-                                      initialValue: assignedDriverId,
-                                      decoration: InputDecoration(
-                                        labelText: isAssigned ? 'Assigned Driver' : 'Assign Single Order',
-                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                        isDense: true,
-                                      ),
-                                      items: _drivers
-                                          .map((d) => DropdownMenuItem<String>(
-                                                value: d['id'] as String,
-                                                child: Text(
-                                                  d['full_name'] ?? (d['id'] as String).substring(0, 8),
-                                                  style: const TextStyle(fontSize: 12.5),
-                                                ),
-                                              ))
-                                          .toList(),
-                                      onChanged: (driverId) {
-                                        if (driverId != null) {
-                                          _assignDriverToSingleOrder(reqId, driverId);
-                                        }
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        );
-                      }),
-                    ],
-                  ),
-                );
-              }),
+              for (final b in names) _groupCard(b, groups[b]!),
             ],
           );
         },
