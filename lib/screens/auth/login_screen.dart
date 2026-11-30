@@ -76,7 +76,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   const BrandHeader(),
                   const SizedBox(height: 32),
                   const Text(
-                    'Welcome Back!',
+                    'Sign In',
                     style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AppColors.textDark),
                   ),
                   const SizedBox(height: 20),
