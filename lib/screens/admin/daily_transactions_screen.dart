@@ -454,13 +454,13 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
           title: const Text('Sales records'),
           bottom: const TabBar(
             labelColor: Colors.white,
-            unselectedLabelColor: Colors.black87, // Ensure readable black text against muted background
+            unselectedLabelColor: Color(0xFF94A3B8),
             indicatorColor: Colors.white,
             indicatorWeight: 3,
             labelStyle: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
             tabs: [
-              Tab(text: "Today's Records", style: const TextStyle(color: Colors.black87)),
-              Tab(text: 'All Records', style: const TextStyle(color: Colors.black87)),
+              Tab(text: "Today's Records"),
+              Tab(text: 'All Records'),
             ],
           ),
         ),
