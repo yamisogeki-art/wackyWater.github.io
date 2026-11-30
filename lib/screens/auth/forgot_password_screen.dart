@@ -1,10 +1,17 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../constants/auth_config.dart';
+import '../../services/kyc_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/validators.dart';
 import '../../widgets/brand_header.dart';
 
+/// Forgot Password Flow matching thesis flowchart:
+/// 1. Enter registered email -> Checks if registered.
+/// 2. Send 6-digit OTP -> Emails verification code.
+/// 3. Enter OTP code -> Verifies OTP.
+/// 4. Set new password -> Updates password and returns to login screen.
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
 
@@ -15,19 +22,33 @@ class ForgotPasswordScreen extends StatefulWidget {
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
+  final _otpController = TextEditingController();
   final _newPasswordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
 
+  int _step = 0; // 0 = enter email, 1 = enter OTP, 2 = set new password
   bool _isLoading = false;
-  bool _isResetSent = false;
-  bool _isUpdatingPassword = false;
   bool _obscureNewPassword = true;
   bool _obscureConfirmPassword = true;
   String? _errorMessage;
+  String? _emailToken; // proof of OTP verification
+  int _cooldown = 0;
+  Timer? _cooldownTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _newPasswordController.addListener(_onPasswordChanged);
+  }
+
+  void _onPasswordChanged() => setState(() {});
 
   @override
   void dispose() {
+    _cooldownTimer?.cancel();
     _emailController.dispose();
+    _otpController.dispose();
+    _newPasswordController.removeListener(_onPasswordChanged);
     _newPasswordController.dispose();
     _confirmPasswordController.dispose();
     super.dispose();
@@ -43,78 +64,103 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   bool get _isPasswordStrong =>
       _hasMinLength && _hasUppercase && _hasLowercase && _hasNumber && _hasSpecialChar;
 
-  Future<void> _sendPasswordResetEmail() async {
+  void _startCooldown(int seconds) {
+    _cooldownTimer?.cancel();
+    setState(() => _cooldown = seconds);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() => _cooldown = _cooldown - 1);
+      if (_cooldown <= 0) timer.cancel();
+    });
+  }
+
+  // Step 1: Send OTP to registered email
+  Future<void> _sendOtp() async {
     if (!_formKey.currentState!.validate()) return;
+
+    final email = _emailController.text.trim().toLowerCase();
 
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
-    final email = _emailController.text.trim();
-
     try {
-      await Supabase.instance.client.auth.resetPasswordForEmail(
-        email,
-        redirectTo: appRedirectUrl,
-      );
+      // Verify email registration status via RPC
+      final registered = await Supabase.instance.client.rpc('email_is_registered', params: {'p_email': email});
 
+      if (registered != true) {
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'No account found with this email. Please check the address or register.';
+        });
+        return;
+      }
+
+      // Email exists, send 6-digit OTP code
+      final result = await KycService.sendEmailOtp(email);
       if (!mounted) return;
+      setState(() => _isLoading = false);
 
-      setState(() => _isResetSent = true);
+      if (!result.ok) {
+        setState(() => _errorMessage = result.message);
+        if (result.waitSeconds != null) _startCooldown(result.waitSeconds!);
+        return;
+      }
 
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Column(
-            children: [
-              Icon(Icons.mark_email_read_rounded, color: Color(0xFF0284C7), size: 60),
-              SizedBox(height: 12),
-              Text(
-                'Reset Link Sent!',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
-              ),
-            ],
-          ),
-          content: Text(
-            'We have sent password reset instructions to:\n\n$email\n\nPlease check your email inbox and spam folder to reset your password.',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 14, color: Color(0xFF475569)),
-          ),
-          actions: [
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                onPressed: () {
-                  Navigator.pop(dialogContext);
-                },
-                child: const Text('OK', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-              ),
-            ),
-          ],
-        ),
-      );
-    } on AuthException catch (e) {
-      setState(() => _errorMessage = e.message);
+      _otpController.clear();
+      _startCooldown(60);
+      setState(() => _step = 1);
     } catch (e) {
-      setState(() => _errorMessage = 'Unable to send password reset email. Please try again.');
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Unable to verify email. Please try again.';
+      });
     }
   }
 
+  // Step 2: Verify 6-digit OTP code
+  Future<void> _verifyOtp() async {
+    final code = _otpController.text.trim();
+    if (code.length != 6) {
+      setState(() => _errorMessage = 'Enter the 6-digit code from your email.');
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    final email = _emailController.text.trim().toLowerCase();
+    final result = await KycService.verifyEmailOtp(email, code);
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (!result.ok) {
+      setState(() => _errorMessage = result.message);
+      return;
+    }
+
+    setState(() {
+      _emailToken = result.token;
+      _errorMessage = null;
+      _step = 2; // Proceed to set new password
+    });
+  }
+
+  // Step 3: Set and update new password
   Future<void> _updatePassword() async {
     if (!_formKey.currentState!.validate()) return;
 
     if (!_isPasswordStrong) {
-      setState(() => _errorMessage = 'Please meet all password strength requirements.');
+      setState(() => _errorMessage = 'Please meet all strong password requirements.');
       return;
     }
 
@@ -124,8 +170,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     });
 
     try {
+      final newPassword = _newPasswordController.text;
+
+      // Update password via Supabase Auth
       await Supabase.instance.client.auth.updateUser(
-        UserAttributes(password: _newPasswordController.text),
+        UserAttributes(password: newPassword),
       );
 
       if (!mounted) return;
@@ -161,9 +210,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 ),
                 onPressed: () {
                   Navigator.pop(dialogContext);
-                  if (mounted) Navigator.pop(context); // Return to login
+                  if (mounted) Navigator.pop(context); // Return to login screen
                 },
-                child: const Text('Back to Login', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                child: const Text('Return to Login', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
               ),
             ),
           ],
@@ -202,6 +251,38 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     );
   }
 
+  Widget _stepIndicator() {
+    const labels = ['Email', 'Verify OTP', 'New Password'];
+    return Row(
+      children: List.generate(3, (i) {
+        final active = i <= _step;
+        return Expanded(
+          child: Column(
+            children: [
+              Container(
+                height: 4,
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                decoration: BoxDecoration(
+                  color: active ? AppColors.primary : const Color(0xFFE2E8F0),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                labels[i],
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: active ? FontWeight.bold : FontWeight.normal,
+                  color: active ? AppColors.primary : const Color(0xFF94A3B8),
+                ),
+              ),
+            ],
+          ),
+        );
+      }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -210,35 +291,28 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(28, 24, 28, 24),
+            padding: const EdgeInsets.fromLTRB(28, 20, 28, 24),
             child: Form(
               key: _formKey,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  _stepIndicator(),
+                  const SizedBox(height: 24),
                   const BrandHeader(),
-                  const SizedBox(height: 28),
-                  Text(
-                    _isUpdatingPassword ? 'Set New Password' : 'Reset Your Password',
-                    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: AppColors.textDark),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _isUpdatingPassword
-                        ? 'Enter and confirm your new password below.'
-                        : 'Enter your registered customer email address and we will send you a link to reset your password.',
-                    style: const TextStyle(fontSize: 13, color: AppColors.textMuted, height: 1.4),
-                  ),
                   const SizedBox(height: 24),
 
-                  if (!_isUpdatingPassword) ...[
-                    // Email Input
+                  if (_step == 0) ...[
+                    // Step 0: Enter registered email
+                    const Text('Enter Registered Email', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppColors.textDark)),
+                    const SizedBox(height: 6),
+                    const Text('We will send a 6-digit OTP code to verify your account.', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                    const SizedBox(height: 20),
                     TextFormField(
                       controller: _emailController,
                       keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(
                         labelText: 'Email address',
-                        hintText: 'user@gmail.com',
                         prefixIcon: const Icon(Icons.email_outlined),
                         filled: true,
                         fillColor: const Color(0xFFF8FAFC),
@@ -255,18 +329,66 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
-                        onPressed: _isLoading ? null : _sendPasswordResetEmail,
+                        onPressed: _isLoading ? null : _sendOtp,
                         child: _isLoading
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                              )
-                            : const Text('SEND RESET LINK', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                            : const Text('SEND OTP CODE', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                       ),
                     ),
-                  ] else ...[
-                    // New Password Input
+                  ] else if (_step == 1) ...[
+                    // Step 1: Enter 6-digit OTP
+                    const Icon(Icons.mark_email_read_outlined, size: 56, color: AppColors.primary),
+                    const SizedBox(height: 14),
+                    Text(
+                      'We sent a 6-digit OTP code to\n${_emailController.text.trim()}\nEnter it below to verify your request.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Color(0xFF475569), fontSize: 13.5, height: 1.4),
+                    ),
+                    const SizedBox(height: 20),
+                    TextField(
+                      controller: _otpController,
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      maxLength: 6,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: 12),
+                      decoration: const InputDecoration(
+                        counterText: '',
+                        hintText: '------',
+                        filled: true,
+                        fillColor: Color(0xFFF8FAFC),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                      ),
+                      onSubmitted: (_) => _verifyOtp(),
+                    ),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      height: 52,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        onPressed: _isLoading ? null : _verifyOtp,
+                        child: _isLoading
+                            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                            : const Text('VERIFY OTP CODE', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Center(
+                      child: TextButton(
+                        onPressed: (_cooldown > 0 || _isLoading) ? null : _sendOtp,
+                        child: Text(_cooldown > 0 ? 'Resend code in ${_cooldown}s' : 'Resend OTP Code'),
+                      ),
+                    ),
+                  ] else if (_step == 2) ...[
+                    // Step 2: Set new password
+                    const Text('Set New Password', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppColors.textDark)),
+                    const SizedBox(height: 6),
+                    const Text('OTP verified! Enter and confirm your new password.', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                    const SizedBox(height: 20),
                     TextFormField(
                       controller: _newPasswordController,
                       obscureText: _obscureNewPassword,
@@ -337,11 +459,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                         ),
                         onPressed: _isLoading ? null : _updatePassword,
                         child: _isLoading
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                              )
+                            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                             : const Text('UPDATE PASSWORD', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                       ),
                     ),
@@ -353,14 +471,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                       _errorMessage!,
                       style: const TextStyle(color: Colors.red, fontSize: 13, fontWeight: FontWeight.w500),
                       textAlign: TextAlign.center,
-                    ),
-                  ],
-
-                  if (_isResetSent) ...[
-                    const SizedBox(height: 16),
-                    OutlinedButton(
-                      onPressed: () => setState(() => _isUpdatingPassword = !_isUpdatingPassword),
-                      child: Text(_isUpdatingPassword ? 'Back to Send Link' : 'Already have a reset code? Set New Password'),
                     ),
                   ],
 
