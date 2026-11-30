@@ -141,38 +141,39 @@ class _AdminEmergencyReportsScreenState extends State<AdminEmergencyReportsScree
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(_labels[category] ?? 'Emergency',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white)),
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
                   child: Text(status.toUpperCase(),
-                      style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w800)),
+                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
                 ),
               ],
             ),
             const SizedBox(height: 6),
             Text('$driver${created == null ? '' : '  -  ${_ago(created)}'}',
-                style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                style: const TextStyle(fontSize: 12, color: Colors.white70)),
             const SizedBox(height: 8),
-            Text('${r['message']}'),
+            Text('${r['message']}',
+                style: const TextStyle(fontSize: 12, color: Colors.white)),
             if (r['delivery_request_id'] != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text('Order #${r['delivery_request_id']}',
-                    style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    style: const TextStyle(fontSize: 12, color: Colors.white70)),
               ),
             if (lat != null && lng != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text('Location: ${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
-                    style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    style: const TextStyle(fontSize: 12, color: Colors.white70)),
               ),
             if ((r['admin_note'] as String?)?.isNotEmpty ?? false)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text('Admin note: ${r['admin_note']}',
-                    style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic)),
+                    style: const TextStyle(fontSize: 12, color: Colors.white70, fontStyle: FontStyle.italic)),
               ),
             if (status != 'resolved') ...[
               const SizedBox(height: 10),
@@ -214,7 +215,14 @@ class _AdminEmergencyReportsScreenState extends State<AdminEmergencyReportsScree
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Emergency reports'),
-          bottom: const TabBar(tabs: [Tab(text: 'Active'), Tab(text: 'Resolved')]),
+          bottom: const TabBar(
+            labelColor: Colors.white,
+            unselectedLabelColor: Color(0xFF94A3B8),
+            indicatorColor: Colors.white,
+            indicatorWeight: 3,
+            labelStyle: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+            tabs: [Tab(text: 'Active'), Tab(text: 'Resolved')],
+          ),
         ),
         body: StreamBuilder<List<Map<String, dynamic>>>(
           stream: _stream,

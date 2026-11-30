@@ -38,9 +38,31 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
   @override
   void initState() {
     super.initState();
-    DeliveryFeeService.fetch().then((v) {
-      if (mounted) setState(() => _deliveryFee = v);
-    });
+    _loadDefaultAddress();
+  }
+
+  Future<void> _loadDefaultAddress() async {
+    try {
+      final userId = Supabase.instance.client.auth.currentUser?.id;
+      if (userId == null) return;
+
+      final response = await Supabase.instance.client
+          .from('customer_addresses')
+          .select('id, label, area')
+          .eq('customer_id', userId)
+          .order('created_at', ascending: false)
+          .limit(1);
+
+      if (response.isNotEmpty && mounted && _selectedAddressId == null) {
+        final addr = response.first;
+        setState(() {
+          _selectedAddressId = addr['id'];
+          _addressLabel = '${addr['label'] ?? 'Home'} (${addr['area'] ?? 'No area set'})';
+        });
+      }
+    } catch (e) {
+      debugPrint('Error pre-loading saved location: $e');
+    }
   }
 
   Future<void> _selectAddress() async {

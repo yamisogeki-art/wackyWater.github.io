@@ -112,7 +112,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
               const BrandHeader(iconSize: 60, titleSize: 26),
               const SizedBox(height: 28),
               Text(
-                widget.isLoading ? 'Loading...' : 'Welcome Back, ${widget.userName ?? 'Customer'}!',
+                widget.isLoading ? 'Loading...' : _userProfile != null ? 'Welcome Back, ${widget.userName ?? 'Customer'}!' : 'Welcome, ${widget.userName ?? 'Customer'}!',
                 style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 12),

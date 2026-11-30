@@ -134,9 +134,17 @@ class _EmergencySheetState extends State<_EmergencySheet> {
               children: [
                 for (final entry in emergencyCategories.entries)
                   ChoiceChip(
-                    label: Text(entry.value),
+                    label: Text(
+                      entry.value,
+                      style: TextStyle(
+                        color: _category == entry.key ? Colors.white : Colors.black87,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                     selected: _category == entry.key,
-                    selectedColor: Colors.red.shade100,
+                    selectedColor: Colors.red.shade800,
+                    backgroundColor: const Color(0xFFFFFFFF),
+                    avatar: _category == entry.key ? const Icon(Icons.warning_amber_rounded, color: Colors.white, size: 20) : null,
                     onSelected: (_) => setState(() => _category = entry.key),
                   ),
               ],

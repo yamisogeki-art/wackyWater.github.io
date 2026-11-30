@@ -100,6 +100,7 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
 
     if (newPhone == null || !mounted) return;
 
+    // Confirm before saving
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -112,23 +113,32 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(c, true),
             child: const Text('Confirm'),
-          ),
+          ],
         ],
       ),
     );
 
-    if (confirmed == true) {
-      final user = Supabase.instance.client.auth.currentUser;
-      if (user != null) {
+    if (confirmed != true) return;
+
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user != null) {
+      try {
         await Supabase.instance.client
             .from('profiles')
             .update({'phone': newPhone.isEmpty ? null : newPhone}).eq('id', user.id);
-        _loadProfile();
+        await _loadProfile();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(backgroundColor: Color(0xFF10B981), content: Text('Phone number updated successfully.')),
           );
         }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to update phone: $e')),
+          );
+        }
+        debugPrint('Error updating phone: $e');
       }
     }
   }

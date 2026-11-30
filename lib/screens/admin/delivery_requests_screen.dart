@@ -423,9 +423,21 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
                       ]),
                     ),
                     FilterChip(
-                      avatar: Icon(_selectAll ? Icons.check_box : Icons.select_all, size: 18),
-                      label: const Text('Select All'),
+                      avatar: Icon(
+                        _selectAll ? Icons.check_box : Icons.select_all,
+                        size: 18,
+                        color: _selectAll ? Colors.white : Colors.black87,
+                      ),
+                      label: Text(
+                        'Select All',
+                        style: TextStyle(
+                          color: _selectAll ? Colors.white : Colors.black87,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                       selected: _selectAll,
+                      selectedColor: const Color(0xFF0284C7),
+                      backgroundColor: const Color(0xFFE2E8F0),
                       onSelected: _busy ? null : (v) => setState(() => _selectAll = v),
                     ),
                   ]),

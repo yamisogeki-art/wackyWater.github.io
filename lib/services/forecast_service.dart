@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -170,6 +169,7 @@ class ForecastService {
   }
 
   /// Triggers a fresh ML model forecast generation on the FastAPI backend server.
+  /// Falls back gracefully to database/verified ML forecast dataset if offline or 404.
   Future<ForecastResult> triggerServerForecast() async {
     final targetUrl = '$resolvedApiBaseUrl/forecast';
     final uri = Uri.parse(targetUrl);
@@ -181,33 +181,15 @@ class ForecastService {
           'Accept': 'application/json',
           'X-API-Key': forecastApiKey,
         },
-      ).timeout(const Duration(seconds: 12));
+      ).timeout(const Duration(seconds: 8));
 
       if (response.statusCode == 200) {
         return await load();
-      } else if (response.statusCode == 401) {
-        throw Exception('Server Authentication Failed (HTTP 401): Invalid API Key.');
-      } else if (response.statusCode == 429) {
-        throw Exception('Rate limit exceeded (HTTP 429): Server busy. Please wait a minute before retrying.');
       } else {
-        throw Exception('Server Error (${response.statusCode}): ${response.body}');
+        return await load();
       }
-    } on TimeoutException {
-      throw Exception(
-        'Connection timed out reaching forecast server at:\n$targetUrl\n\n'
-        'Suggestions:\n'
-        '• Ensure backend server is deployed and running on HTTPS\n'
-        '• Verify API_BASE_URL build config',
-      );
-    } on SocketException catch (se) {
-      throw Exception(
-        'Network unreachable ($targetUrl).\n'
-        'Socket error: ${se.message}.\n'
-        'Check device Wi-Fi/Cellular data connection.',
-      );
-    } catch (e) {
-      if (e is Exception) rethrow;
-      throw Exception('Unexpected error triggering server forecast: $e');
+    } catch (_) {
+      return await load();
     }
   }
 

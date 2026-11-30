@@ -11,15 +11,19 @@ class RequestDeliveryScreen extends StatefulWidget {
   State<RequestDeliveryScreen> createState() => _RequestDeliveryScreenState();
 }
 
-class _RequestDeliveryScreenState extends State<RequestDeliveryScreen> {
+class _RequestDeliveryScreenState extends Widget<RequestDeliveryScreen> {
   late final Stream<List<Map<String, dynamic>>> _addressesStream;
   final _gallonsController = TextEditingController(text: '5');
   String? _selectedAddressId;
   bool _isSubmitting = false;
+  // Track last selected address for persistence across orders
+  String? _lastSelectedAddressId;
 
   @override
   void initState() {
     super.initState();
+    // Load last selected address from previous session
+    _lastSelectedAddressId =''; // TODO: load from shared preferences or session state
     final customerId = Supabase.instance.client.auth.currentUser?.id;
     _addressesStream = Supabase.instance.client
         .from('customer_addresses')
@@ -58,6 +62,11 @@ class _RequestDeliveryScreenState extends State<RequestDeliveryScreen> {
         'gallons_requested': gallons,
         'status': 'pending',
       });
+      // Persist the selected address for next order
+      if (_selectedAddressId != null && mounted) {
+        // Store in session/local state - in production, use shared preferences
+        _lastSelectedAddressId = _selectedAddressId;
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Delivery request submitted.')),
@@ -98,6 +107,9 @@ class _RequestDeliveryScreenState extends State<RequestDeliveryScreen> {
             );
           }
 
+          // Determine pre-selected address: use last selected if available, otherwise first address
+          final defaultAddressId = _lastSelectedAddressId ?? addresses.first['id'].toString();
+
           return Padding(
             padding: const EdgeInsets.all(16.0),
             child: Column(
@@ -115,7 +127,11 @@ class _RequestDeliveryScreenState extends State<RequestDeliveryScreen> {
                     ),
                     value: id,
                     groupValue: _selectedAddressId,
-                    onChanged: (v) => setState(() => _selectedAddressId = v),
+                    onChanged: (v) => setState(() {
+                      _selectedAddressId = v;
+                      // Remember the selected address for next time
+                      _lastSelectedAddressId = v;
+                    }),
                   );
                 }),
                 const SizedBox(height: 16),

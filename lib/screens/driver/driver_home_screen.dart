@@ -373,14 +373,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                 child: const Icon(Icons.notifications_none),
               ),
               onPressed: () {
-                final n = _stops.stops.length;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(n == 0
-                        ? 'No pending assigned deliveries today.'
-                        : 'You have $n assigned ${n == 1 ? 'delivery' : 'deliveries'} to complete today.'),
-                  ),
-                );
+                if (_stops.stops.isNotEmpty) {
+                  // Navigate to Active Route tab (index 1) to start/view assigned deliveries
+                  setState(() => _currentIndex = 1);
+                } else {
+                  // If no active stops, navigate to History tab (index 3) to view past deliveries
+                  setState(() => _currentIndex = 3);
+                }
               },
             ),
           ),

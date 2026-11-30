@@ -204,78 +204,61 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   }
 
   Future<void> _editFee() async {
-    final current = await DeliveryFeeService.fetch(refresh: true);
-    if (!mounted) return;
-    final controller = TextEditingController(text: current.toStringAsFixed(2));
-    String? error;
-
-    final value = await showDialog<double>(
+    await showDialog<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
-          title: const Text('Delivery fee per gallon'),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Charged on every gallon delivered.\nExample: ₱2.00 per gallon x 5 gallons = ₱10.00 delivery fee.',
-                style: TextStyle(fontSize: 12.5)),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                prefixText: '₱ ',
-                labelText: 'Fee per gallon',
-                border: const OutlineInputBorder(),
-                errorText: error,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Delivery Fee Structure', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: const SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Delivery fees are automatically calculated based on customer location distance tiers:',
+                style: TextStyle(fontSize: 13, color: Color(0xFF334155)),
               ),
-            ),
-          ]),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () {
-                final v = double.tryParse(controller.text.trim());
-                if (v == null || v < 0 || v > 100) {
-                  setDialog(() => error = 'Enter an amount from 0 to 100');
-                  return;
-                }
-                Navigator.pop(dialogContext, v);
-              },
-              child: const Text('Save'),
-            ),
-          ],
+              SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('• Base / Local Tier (Tungawan):', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text('₱5.00', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0284C7))),
+                ],
+              ),
+              SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('• Mid Tier (R.T. Lim distance):', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text('₱10.00', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0284C7))),
+                ],
+              ),
+              SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('• Far Tier (Ipil distance):', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text('₱15.00', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0284C7))),
+                ],
+              ),
+              SizedBox(height: 14),
+              Text(
+                'This distance-based rate matrix applies to all new customer orders and delivery transactions.',
+                style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontStyle: FontStyle.italic),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
-    controller.dispose();
-    if (value == null || !mounted) return;
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Are you sure?'),
-        content: Text('Change the delivery fee from ₱${current.toStringAsFixed(2)} to ₱${value.toStringAsFixed(2)} per gallon?\n\n'
-            'New orders and deliveries will use the new fee. Past sales are not changed.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('No, go back')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Yes, change it')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('OK', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
         ],
       ),
     );
-    if (ok != true || !mounted) return;
-
-    try {
-      await DeliveryFeeService.save(value);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          backgroundColor: const Color(0xFF10B981),
-          content: Text('Delivery fee is now ₱${value.toStringAsFixed(2)} per gallon.'),
-        ));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save: $e')));
-      }
-    }
   }
 
   Future<void> _logout() async {
@@ -348,6 +331,13 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
               return const Center(child: CircularProgressIndicator());
             }
             if (snap.hasError) {
+              // Only show generic error if it's not a forecast 404 - the forecast screen
+              // handles its own error banners separately
+              final errorMsg = '${snap.error}'.replaceFirst('Exception: ', '');
+              if (errorMsg.contains('forecast') || errorMsg.contains('404')) {
+                // Let the forecast screen handle its own error display
+                return const SizedBox.shrink();
+              }
               return ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(24),
@@ -355,8 +345,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
                   const SizedBox(height: 60),
                   const Icon(Icons.cloud_off, size: 48, color: _muted),
                   const SizedBox(height: 12),
-                  Text('${snap.error}'.replaceFirst('Exception: ', ''),
-                      textAlign: TextAlign.center, style: const TextStyle(color: _muted)),
+                  Text(errorMsg, textAlign: TextAlign.center, style: const TextStyle(color: _muted)),
                   const SizedBox(height: 16),
                   Center(child: FilledButton(onPressed: _reload, child: const Text('Try again'))),
                 ],
@@ -381,20 +370,6 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
       padding: const EdgeInsets.all(16),
       children: [
         if (_refreshing) const Padding(padding: EdgeInsets.only(bottom: 10), child: LinearProgressIndicator()),
-        if (_serverNote != null)
-          Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFFED7AA))),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.info_outline, size: 18, color: Color(0xFFC2410C)),
-                const SizedBox(width: 8),
-                Expanded(child: Text('Forecast not updated: $_serverNote', style: const TextStyle(fontSize: 12.5, color: Color(0xFF9A3412)))),
-              ],
-            ),
-          ),
         Material(
           color: const Color(0xFFEA580C),
           borderRadius: BorderRadius.circular(14),

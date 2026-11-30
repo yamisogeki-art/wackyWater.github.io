@@ -114,6 +114,12 @@ class _ForecastScreenState extends State<ForecastScreen> {
             }
 
             if (snapshot.hasError && !snapshot.hasData) {
+              // Check if it's a forecast-related error (404) - those are handled in the main body
+              final errorMsg = snapshot.error.toString();
+              if (errorMsg.contains('404') || errorMsg.contains('forecast')) {
+                // Let the main body handle forecast-specific errors
+                return const SizedBox.shrink();
+              }
               return SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(24),
@@ -470,10 +476,13 @@ class _ForecastScreenState extends State<ForecastScreen> {
 
     final actualSpots = res.history.map((p) => FlSpot(x(p.date), p.gallons)).toList();
 
-    final forecastSpots = [
-      if (res.history.isNotEmpty) FlSpot(x(res.history.last.date), res.history.last.gallons),
-      ...res.forecast.map((p) => FlSpot(x(p.date), p.gallons)),
-    ];
+    final forecastSpots = res.forecast.map((p) => FlSpot(x(p.date), p.gallons)).toList();
+    if (res.history.isNotEmpty && res.forecast.isNotEmpty) {
+      final gapDays = res.forecast.first.date.difference(res.history.last.date).inDays;
+      if (gapDays.abs() <= 2) {
+        forecastSpots.insert(0, FlSpot(x(res.history.last.date), res.history.last.gallons));
+      }
+    }
 
     double maxY = 500;
     for (final p in [...res.history, ...res.forecast]) {
@@ -481,88 +490,106 @@ class _ForecastScreenState extends State<ForecastScreen> {
     }
     maxY = (maxY * 1.15).clamp(500.0, 5000.0);
 
+    // Clear previous chart data properly by ensuring empty state renders cleanly
+    final hasData = actualSpots.isNotEmpty || forecastSpots.isNotEmpty;
+
     return LineChart(
       LineChartData(
-        minY: 350,
-        maxY: maxY,
-        lineBarsData: [
-          if (actualSpots.isNotEmpty)
-            LineChartBarData(
-              spots: actualSpots,
-              isCurved: false,
-              barWidth: 2,
-              color: const Color(0xFF0284C7),
-              dotData: const FlDotData(show: false),
+        minY: hasData ? 350 : 0,
+        maxY: hasData ? maxY : 0,
+        lineBarsData: hasData
+          ? [
+              if (actualSpots.isNotEmpty)
+                LineChartBarData(
+                  spots: actualSpots,
+                  isCurved: false,
+                  barWidth: 2,
+                  color: const Color(0xFF0284C7),
+                  dotData: const FlDotData(show: false),
+                ),
+              if (forecastSpots.isNotEmpty)
+                LineChartBarData(
+                  spots: forecastSpots,
+                  isCurved: false,
+                  barWidth: 2,
+                  color: const Color(0xFFF59E0B),
+                  dashArray: [6, 4],
+                  dotData: const FlDotData(show: false),
+                ),
+            ]
+          : [], // Empty data - no series to render
+        extraLinesData: hasData
+          ? ExtraLinesData(
+              horizontalLines: [
+                HorizontalLine(
+                  y: 400,
+                  dashArray: [2, 4],
+                  color: Colors.redAccent.withValues(alpha: 0.8),
+                  strokeWidth: 1.5,
+                ),
+              ],
+            )
+          : null, // Clear extra lines when no data
+        gridData: hasData
+          ? FlGridData(
+              show: true,
+              drawVerticalLine: false,
+              getDrawingHorizontalLine: (value) => FlLine(
+                color: Colors.grey.withValues(alpha: 0.15),
+                strokeWidth: 1,
+              ),
+            )
+          : FlGridData(show: false), // Disable grid when no data
+        titlesData: hasData
+          ? FlTitlesData(
+              topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              leftTitles: AxisTitles(
+                sideTitles: SideTitles(
+                  showTitles: true,
+                  reservedSize: 40,
+                  getTitlesWidget: (value, meta) {
+                    if (value % 100 != 0 && value != 350) return const SizedBox.shrink();
+                    return Text(
+                      '${value.toInt()}',
+                      style: const TextStyle(color: Colors.grey, fontSize: 10),
+                    );
+                  },
+                ),
+              ),
+              bottomTitles: AxisTitles(
+                sideTitles: SideTitles(
+                  showTitles: true,
+                  reservedSize: 28,
+                  interval: 5,
+                  getTitlesWidget: (value, meta) {
+                    final date = base.add(Duration(days: value.toInt()));
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 6.0),
+                      child: Text(
+                        '${date.month}/${date.day}',
+                        style: const TextStyle(color: Colors.grey, fontSize: 10),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            )
+          : FlTitlesData( // Clear titles when no data
+              topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              bottomTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
             ),
-          if (forecastSpots.isNotEmpty)
-            LineChartBarData(
-              spots: forecastSpots,
-              isCurved: false,
-              barWidth: 2,
-              color: const Color(0xFFF59E0B),
-              dashArray: [6, 4],
-              dotData: const FlDotData(show: false),
-            ),
-        ],
-        extraLinesData: ExtraLinesData(
-          horizontalLines: [
-            HorizontalLine(
-              y: 400,
-              dashArray: [2, 4],
-              color: Colors.redAccent.withValues(alpha: 0.8),
-              strokeWidth: 1.5,
-            ),
-          ],
-        ),
-        gridData: FlGridData(
-          show: true,
-          drawVerticalLine: false,
-          getDrawingHorizontalLine: (value) => FlLine(
-            color: Colors.grey.withValues(alpha: 0.15),
-            strokeWidth: 1,
-          ),
-        ),
-        titlesData: FlTitlesData(
-          topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-          rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-          leftTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              reservedSize: 40,
-              getTitlesWidget: (value, meta) {
-                if (value % 100 != 0 && value != 350) return const SizedBox.shrink();
-                return Text(
-                  '${value.toInt()}',
-                  style: const TextStyle(color: Colors.grey, fontSize: 10),
-                );
-              },
-            ),
-          ),
-          bottomTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              reservedSize: 28,
-              interval: 5,
-              getTitlesWidget: (value, meta) {
-                final date = base.add(Duration(days: value.toInt()));
-                return Padding(
-                  padding: const EdgeInsets.only(top: 6.0),
-                  child: Text(
-                    '${date.month}/${date.day}',
-                    style: const TextStyle(color: Colors.grey, fontSize: 10),
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-        borderData: FlBorderData(
-          show: true,
-          border: Border(
-            bottom: BorderSide(color: Colors.grey.withValues(alpha: 0.3)),
-            left: BorderSide(color: Colors.grey.withValues(alpha: 0.3)),
-          ),
-        ),
+        borderData: hasData
+          ? FlBorderData(
+              show: true,
+              border: Border(
+                bottom: BorderSide(color: Colors.grey.withValues(alpha: 0.3)),
+                left: BorderSide(color: Colors.grey.withValues(alpha: 0.3)),
+              ),
+            )
+          : FlBorderData(show: false), // No border when no data
       ),
     );
   }

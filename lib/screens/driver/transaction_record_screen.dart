@@ -164,8 +164,8 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> with 
   }
 
   double get _pricePerGallon => pricePerGallonFor(_waterType);
-  /// Delivery orders carry the per-gallon delivery fee; walk-in and manual sales do not.
-  double get _feeForThisSale => widget.stop != null ? _deliveryFee : 0;
+  /// Delivery fee automatically calculated based on location distance tier (₱5, ₱10, ₱15)
+  double get _feeForThisSale => deliveryFeeForArea(_locationController.text.isEmpty ? widget.location : _locationController.text);
   double get _totalPrice => _quantity * (_pricePerGallon + _feeForThisSale);
 
   /// Loads missing customer names and locations if not directly present in customer_transactions
