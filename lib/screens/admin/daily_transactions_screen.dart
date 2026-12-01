@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/delivery_fee_service.dart';
+import '../../utils/format.dart';
 import 'admin_drawer.dart';
 
 /// Admin screen for reviewing and editing driver-submitted water sales records.
-/// Note: Manual "Add transaction" button has been removed from admin view per requirements.
+/// Grouped into expandable Month and Day sections with structured data columns.
 class DailyTransactionsScreen extends StatefulWidget {
   const DailyTransactionsScreen({super.key});
 
@@ -22,6 +23,13 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   late final Stream<List<Map<String, dynamic>>> _transactionsStream;
   List<Map<String, dynamic>> _customers = [];
 
+  // Collapsed sections tracking
+  final Set<String> _collapsedMonths = {};
+  final Set<String> _collapsedDays = {};
+
+  // Metadata caches
+  final Map<String, String> _profileNames = {};
+
   @override
   void initState() {
     super.initState();
@@ -29,20 +37,35 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
         .from('delivery_requests')
         .stream(primaryKey: ['id'])
         .order('requested_at', ascending: false);
+
     _transactionsStream = Supabase.instance.client
         .from('customer_transactions')
         .stream(primaryKey: ['id'])
         .order('transaction_date', ascending: false);
+
     _loadCustomers();
   }
 
   Future<void> _loadCustomers() async {
-    final response = await Supabase.instance.client
-        .from('profiles')
-        .select('id, full_name')
-        .eq('role', 'customer');
-    if (mounted) {
-      setState(() => _customers = List<Map<String, dynamic>>.from(response));
+    try {
+      final response = await Supabase.instance.client
+          .from('profiles')
+          .select('id, full_name')
+          .eq('role', 'customer');
+      if (mounted) {
+        setState(() {
+          _customers = List<Map<String, dynamic>>.from(response);
+          for (final c in _customers) {
+            final id = c['id']?.toString();
+            final name = c['full_name'] as String?;
+            if (id != null && name != null && name.trim().isNotEmpty) {
+              _profileNames[id] = name.trim();
+            }
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading customer profiles: $e');
     }
   }
 
@@ -56,12 +79,12 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   String _nameFor(String? customerId, [String? walkInName]) {
     if (customerId == null) {
       final n = walkInName?.trim();
-      return (n != null && n.isNotEmpty) ? '$n (walk-in)' : 'Walk-in customer';
+      return (n != null && n.isNotEmpty) ? '$n (Walk-in)' : 'Walk-in Customer';
     }
     final match = _customers.where((c) => c['id'] == customerId);
-    if (match.isEmpty) return customerId.substring(0, 8);
+    if (match.isEmpty) return customerId.length > 8 ? customerId.substring(0, 8) : customerId;
     final name = match.first['full_name'] as String?;
-    return (name != null && name.trim().isNotEmpty) ? name : customerId.substring(0, 8);
+    return (name != null && name.trim().isNotEmpty) ? name : (customerId.length > 8 ? customerId.substring(0, 8) : customerId);
   }
 
   Future<void> _recordFromOrder(Map<String, dynamic> order, double pricePerGallon) async {
@@ -78,6 +101,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
       'amount_paid': gallons * (pricePerGallon + fee),
       'status': 'paid',
       'payment_method': 'cod',
+      'source_type': 'assigned_delivery',
     });
     await _syncDailyAggregate(gallons);
   }
@@ -145,27 +169,16 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   String _fmtNum(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
   String _money(num v) => '₱${v.toStringAsFixed(2)}';
 
-  static const _monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  String _prettyDate(String iso) {
-    final d = DateTime.tryParse(iso);
-    return d == null ? iso : '${_monthNames[d.month - 1]} ${d.day}, ${d.year}';
-  }
+  static const _monthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
 
   double _totalOf(Map<String, dynamic> t) {
     final stored = t['total_amount'] as num?;
     if (stored != null) return stored.toDouble();
     final fee = (t['delivery_fee_per_gallon'] as num?)?.toDouble() ?? 0;
     return (t['gallons'] as num).toDouble() * ((t['price_per_gallon'] as num).toDouble() + fee);
-  }
-
-  List<Map<String, dynamic>> _newestFirst(List<Map<String, dynamic>> rows) {
-    final list = [...rows];
-    list.sort((a, b) {
-      final byDate = '${b['transaction_date']}'.compareTo('${a['transaction_date']}');
-      if (byDate != 0) return byDate;
-      return '${b['created_at']}'.compareTo('${a['created_at']}');
-    });
-    return list;
   }
 
   void _snack(String text, {bool ok = false}) {
@@ -195,7 +208,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(_nameFor(t['customer_id'] as String?, t['customer_name'] as String?),
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-              Text(_prettyDate('${t['transaction_date']}'), style: const TextStyle(fontSize: 12, color: Colors.black54)),
+              Text('${t['transaction_date']}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
               const SizedBox(height: 14),
               if (isWalkIn) ...[
                 TextField(
@@ -253,21 +266,13 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     nameC.dispose();
     if (values == null || !mounted) return;
 
-    final oldGallons = (t['gallons'] as num).toDouble();
-    final oldPrice = (t['price_per_gallon'] as num).toDouble();
     final newTotal = values.gallons * (values.price + fee);
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Confirm Changes'),
-        content: Text(
-          'Save these changes to driver sales record?\n\n'
-          'Gallons: ${_fmtNum(oldGallons)} → ${_fmtNum(values.gallons)}\n'
-          'Price per gallon: ${_money(oldPrice)} → ${_money(values.price)}\n'
-          'New total: ${_money(_totalOf(t))} → ${_money(newTotal)}\n\n'
-          "The daily gallon aggregate will be adjusted automatically.",
-        ),
+        content: Text('Save these changes to sales record? New total: ${_money(newTotal)}'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Go back')),
           ElevatedButton(
@@ -284,6 +289,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
       await Supabase.instance.client.from('customer_transactions').update({
         'gallons': values.gallons,
         'price_per_gallon': values.price,
+        'total_amount': newTotal,
         'amount_paid': newTotal,
         if (isWalkIn && values.name.isNotEmpty) 'customer_name': values.name,
       }).eq('id', t['id']);
@@ -304,7 +310,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
           'Delete this sale record?\n\n'
           '$name\n'
           '${_fmtNum(t['gallons'] as num)} gal - ${_money(_totalOf(t))}\n'
-          '${_prettyDate('${t['transaction_date']}')}\n\n'
+          '${t['transaction_date']}\n\n'
           "This action cannot be undone.",
         ),
         actions: [
@@ -327,50 +333,135 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     }
   }
 
-  Widget _recordCard(Map<String, dynamic> t) {
-    final fee = (t['delivery_fee_per_gallon'] as num?)?.toDouble() ?? 0;
-    final price = (t['price_per_gallon'] as num).toDouble();
-    final name = _nameFor(t['customer_id'] as String?, t['customer_name'] as String?);
-    final isWalkIn = t['customer_id'] == null;
+  // ---- Structured Record Row ----
+  Widget _buildRecordRow(Map<String, dynamic> t) {
+    final dateRaw = t['transaction_date'] ?? t['created_at'];
+    DateTime dateVal = DateTime.now();
+    if (dateRaw != null) {
+      dateVal = DateTime.tryParse(dateRaw.toString()) ?? DateTime.now();
+    }
 
-    return Card(
-      elevation: 1.5,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-        child: Row(children: [
-          Icon(isWalkIn ? Icons.directions_walk : Icons.check_circle, color: isWalkIn ? Colors.blueGrey : Colors.green),
-          const SizedBox(width: 12),
+    final dateFormatted = '${dateVal.month}/${dateVal.day}/${dateVal.year}';
+    final timeFormatted = formatTime12(dateVal);
+
+    final customerId = t['customer_id']?.toString();
+    final rawName = t['customer_name']?.toString();
+    final name = (rawName != null && rawName.trim().isNotEmpty)
+        ? rawName.trim()
+        : _nameFor(customerId);
+
+    final isWalkIn = customerId == null;
+    final customerType = isWalkIn ? 'Walk-in' : 'App';
+
+    final rawOrderType = t['order_type']?.toString() ?? 'refill';
+    final gallonType = rawOrderType == 'exchange' ? 'Exchange' : 'Refill';
+
+    String location = t['location'] ?? t['address_line'] ?? t['area'] ?? '';
+    if (location.isEmpty) location = 'Tungawan';
+
+    final gallonsNum = (t['gallons'] as num?)?.toDouble() ?? 0.0;
+    final totalPaid = _totalOf(t);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9))),
+      ),
+      child: Row(
+        children: [
+          // Date & Time
+          SizedBox(
+            width: 85,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(dateFormatted, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A))),
+                Text(timeFormatted, style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+
+          // Name & Customer Type
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF0F172A))),
-              const SizedBox(height: 2),
-              Text(
-                '${_fmtNum(t['gallons'] as num)} gal @ ${_money(price)}${fee > 0 ? ' + ${_money(fee)} delivery' : ''}',
-                style: const TextStyle(fontSize: 12.5, color: Colors.black87),
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0F172A)), overflow: TextOverflow.ellipsis),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: isWalkIn ? const Color(0xFFFEF3C7) : const Color(0xFFE0F2FE),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        customerType,
+                        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: isWalkIn ? const Color(0xFFB45309) : const Color(0xFF0369A1)),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(location, style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)), overflow: TextOverflow.ellipsis),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+
+          // Quantity & Type
+          SizedBox(
+            width: 70,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${_fmtNum(gallonsNum)} Gal', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A))),
+                Text(gallonType, style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+
+          // Total Paid
+          SizedBox(
+            width: 75,
+            child: Text(
+              _money(totalPaid),
+              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Color(0xFF15803D)),
+              textAlign: TextAlign.right,
+            ),
+          ),
+
+          // Edit/Delete Actions
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF0284C7)),
+                onPressed: () => _editTransaction(t),
               ),
-              Text('Total ${_money(_totalOf(t))} - cash, paid',
-                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF15803D), fontWeight: FontWeight.w600)),
-            ]),
+              const SizedBox(width: 4),
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                onPressed: () => _deleteTransaction(t),
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: 'Edit Record',
-            icon: const Icon(Icons.edit_outlined, size: 22, color: Color(0xFF0284C7)),
-            onPressed: () => _editTransaction(t),
-          ),
-          IconButton(
-            tooltip: 'Delete Record',
-            icon: const Icon(Icons.delete_outline, size: 22, color: Colors.red),
-            onPressed: () => _deleteTransaction(t),
-          ),
-        ]),
+        ],
       ),
     );
   }
 
   Widget _todayTab(List<Map<String, dynamic>> transactions, List<Map<String, dynamic>> pendingOrders) {
-    final today = _newestFirst(transactions.where((t) => t['transaction_date'] == _todayStr()).toList());
+    final today = transactions.where((t) => t['transaction_date'] == _todayStr()).toList();
     final totalGal = today.fold<double>(0, (s, t) => s + (t['gallons'] as num).toDouble());
     final totalCash = today.fold<double>(0, (s, t) => s + _totalOf(t));
 
@@ -396,11 +487,11 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
                 ),
               )),
         ],
-        _SectionHeader("Today's driver records (${today.length})"),
+        _SectionHeader("Today's Driver Records (${today.length})"),
         if (today.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Text('${_fmtNum(totalGal)} gal  -  ${_money(totalCash)} collected',
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('${_fmtNum(totalGal)} Gal  •  ${_money(totalCash)} collected',
                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
           ),
         if (today.isEmpty)
@@ -409,39 +500,198 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
             child: Text('No driver sales submitted yet today.'),
           )
         else
-          ...today.map(_recordCard),
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              children: today.map(_buildRecordRow).toList(),
+            ),
+          ),
       ],
     );
   }
 
-  Widget _allTab(List<Map<String, dynamic>> transactions) {
-    final all = _newestFirst(transactions);
-    if (all.isEmpty) return const Center(child: Text('No sales records found.'));
+  // ---- Organized Records Table: Grouped by Month & Day (Latest to Oldest) ----
+  Widget _allRecordsTab(List<Map<String, dynamic>> transactions) {
+    if (transactions.isEmpty) return const Center(child: Text('No sales records found.'));
 
-    final children = <Widget>[];
-    String? currentDate;
-    for (final t in all) {
-      final date = '${t['transaction_date']}';
-      if (date != currentDate) {
-        currentDate = date;
-        final dayRows = all.where((x) => '${x['transaction_date']}' == date).toList();
-        final gal = dayRows.fold<double>(0, (s, x) => s + (x['gallons'] as num).toDouble());
-        final cash = dayRows.fold<double>(0, (s, x) => s + _totalOf(x));
-        children.add(Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-          child: Row(children: [
-            Expanded(
-              child: Text(date == _todayStr() ? 'Today - ${_prettyDate(date)}' : _prettyDate(date),
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-            ),
-            Text('${dayRows.length} sale${dayRows.length == 1 ? '' : 's'}  -  ${_fmtNum(gal)} gal  -  ${_money(cash)}',
-                style: const TextStyle(fontSize: 11.5, color: Colors.black54)),
-          ]),
-        ));
-      }
-      children.add(_recordCard(t));
+    // 1. Group by Month (Key e.g. "2026-11")
+    final Map<String, List<Map<String, dynamic>>> monthGroups = {};
+    for (final t in transactions) {
+      final dateStr = (t['transaction_date'] ?? t['created_at'])?.toString() ?? _todayStr();
+      final dt = DateTime.tryParse(dateStr) ?? DateTime.now();
+      final monthKey = '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
+      monthGroups.putIfAbsent(monthKey, () => []).add(t);
     }
-    return ListView(padding: const EdgeInsets.only(bottom: 24, top: 4), children: children);
+
+    // Sort Month keys latest to oldest
+    final sortedMonthKeys = monthGroups.keys.toList()
+      ..sort((a, b) => b.compareTo(a));
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+      itemCount: sortedMonthKeys.length,
+      itemBuilder: (context, mIdx) {
+        final monthKey = sortedMonthKeys[mIdx];
+        final monthRecords = monthGroups[monthKey]!;
+        final dtMonth = DateTime.tryParse('$monthKey-01') ?? DateTime.now();
+        final monthName = '${_monthNames[dtMonth.month - 1]} ${dtMonth.year}';
+
+        final isMonthCollapsed = _collapsedMonths.contains(monthKey);
+
+        final monthTotalGal = monthRecords.fold<double>(0, (s, t) => s + (t['gallons'] as num).toDouble());
+        final monthTotalCash = monthRecords.fold<double>(0, (s, t) => s + _totalOf(t));
+
+        // 2. Group within Month by Day (Key e.g. "2026-11-29")
+        final Map<String, List<Map<String, dynamic>>> dayGroups = {};
+        for (final t in monthRecords) {
+          final dateStr = (t['transaction_date'] ?? t['created_at'])?.toString() ?? _todayStr();
+          final dayKey = dateStr.length >= 10 ? dateStr.substring(0, 10) : dateStr;
+          dayGroups.putIfAbsent(dayKey, () => []).add(t);
+        }
+
+        final sortedDayKeys = dayGroups.keys.toList()
+          ..sort((a, b) => b.compareTo(a));
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFCBD5E1)),
+            boxShadow: const [BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2))],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // ---- MONTH SECTION HEADER & EXPAND/MINIMIZE BUTTON ----
+              InkWell(
+                borderRadius: BorderRadius.vertical(top: const Radius.circular(16), bottom: Radius.circular(isMonthCollapsed ? 16 : 0)),
+                onTap: () {
+                  setState(() {
+                    if (isMonthCollapsed) {
+                      _collapsedMonths.remove(monthKey);
+                    } else {
+                      _collapsedMonths.add(monthKey);
+                    }
+                  });
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF03223F), // Navy header
+                    borderRadius: BorderRadius.vertical(top: const Radius.circular(16), bottom: Radius.circular(isMonthCollapsed ? 16 : 0)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.calendar_month, color: Colors.white, size: 22),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              monthName,
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.white),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${monthRecords.length} Records • ${_fmtNum(monthTotalGal)} Gal • ${_money(monthTotalCash)}',
+                              style: const TextStyle(fontSize: 11.5, color: Color(0xFF9FB6D6), fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        isMonthCollapsed ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_up_rounded,
+                        color: Colors.white,
+                        size: 28,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // ---- DAYS & RECORDS WITHIN MONTH ----
+              if (!isMonthCollapsed)
+                ...sortedDayKeys.map((dayKey) {
+                  final dayRecords = dayGroups[dayKey]!;
+                  final dtDay = DateTime.tryParse(dayKey) ?? DateTime.now();
+                  final dayFormatted = '${_monthNames[dtDay.month - 1]} ${dtDay.day}, ${dtDay.year}';
+                  final isDayCollapsed = _collapsedDays.contains(dayKey);
+
+                  final dayTotalGal = dayRecords.fold<double>(0, (s, t) => s + (t['gallons'] as num).toDouble());
+                  final dayTotalCash = dayRecords.fold<double>(0, (s, t) => s + _totalOf(t));
+
+                  return Container(
+                    decoration: const BoxDecoration(
+                      border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // ---- DAY SECTION HEADER & EXPAND/MINIMIZE BUTTON ----
+                        InkWell(
+                          onTap: () {
+                            setState(() {
+                              if (isDayCollapsed) {
+                                _collapsedDays.remove(dayKey);
+                              } else {
+                                _collapsedDays.add(dayKey);
+                              }
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                            color: const Color(0xFFF1F5F9),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.today, size: 18, color: Color(0xFF0284C7)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    dayKey == _todayStr() ? 'Today - $dayFormatted' : dayFormatted,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFE0F2FE),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    '${dayRecords.length} Sales • ${_fmtNum(dayTotalGal)} Gal • ${_money(dayTotalCash)}',
+                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Icon(
+                                  isDayCollapsed ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_up_rounded,
+                                  color: const Color(0xFF0284C7),
+                                  size: 22,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        // ---- RECORDS TABLE FOR THIS DAY ----
+                        if (!isDayCollapsed)
+                          ...dayRecords.map(_buildRecordRow),
+                      ],
+                    ),
+                  );
+                }),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -460,7 +710,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
             labelStyle: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
             tabs: [
               Tab(text: "Today's Records"),
-              Tab(text: 'All Records'),
+              Tab(text: 'All Records (Organized Table)'),
             ],
           ),
         ),
@@ -486,7 +736,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
 
                 return TabBarView(children: [
                   _todayTab(transactions, pendingOrders),
-                  _allTab(transactions),
+                  _allRecordsTab(transactions),
                 ]);
               },
             );
