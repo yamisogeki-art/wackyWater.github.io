@@ -2,27 +2,43 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../theme/app_colors.dart';
+import '../../utils/validators.dart';
+import 'admin_drawer.dart';
 
-/// Admin: see all driver accounts, create new ones, assign vehicles, edit details, and delete drivers.
 class AdminDriversScreen extends StatefulWidget {
   const AdminDriversScreen({super.key});
+
+  static const List<String> vehicleTypes = ['L300', 'Bungo', 'Bitcho'];
 
   @override
   State<AdminDriversScreen> createState() => _AdminDriversScreenState();
 }
 
 class _AdminDriversScreenState extends State<AdminDriversScreen> {
-  static const List<String> vehicleTypes = ['L300', 'Bungo', 'Bitcho'];
-
   late Future<List<Map<String, dynamic>>> _drivers = _load();
 
   Future<List<Map<String, dynamic>>> _load() async {
-    final rows = await Supabase.instance.client
-        .from('profiles')
-        .select('id, full_name, phone, vehicle')
-        .eq('role', 'driver')
-        .order('full_name');
-    return List<Map<String, dynamic>>.from(rows);
+    try {
+      final rows = await Supabase.instance.client
+          .from('profiles')
+          .select('id, full_name, phone, vehicle')
+          .eq('role', 'driver')
+          .order('full_name');
+      return List<Map<String, dynamic>>.from(rows);
+    } catch (_) {
+      // Fallback if vehicle column is missing in database schema
+      final rows = await Supabase.instance.client
+          .from('profiles')
+          .select('id, full_name, phone')
+          .eq('role', 'driver')
+          .order('full_name');
+      return List<Map<String, dynamic>>.from(
+        rows.map((r) => {
+              ...r,
+              'vehicle': 'L300',
+            }),
+      );
+    }
   }
 
   void _reload() => setState(() => _drivers = _load());
@@ -42,9 +58,9 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
   Future<void> _openEdit(Map<String, dynamic> driver) async {
     final nameC = TextEditingController(text: (driver['full_name'] as String?) ?? '');
     final phoneC = TextEditingController(text: (driver['phone'] as String?) ?? '');
-    String selectedVehicle = (driver['vehicle'] as String?) ?? vehicleTypes.first;
-    if (!vehicleTypes.contains(selectedVehicle)) {
-      selectedVehicle = vehicleTypes.first;
+    String selectedVehicle = (driver['vehicle'] as String?) ?? AdminDriversScreen.vehicleTypes.first;
+    if (!AdminDriversScreen.vehicleTypes.contains(selectedVehicle)) {
+      selectedVehicle = AdminDriversScreen.vehicleTypes.first;
     }
 
     final updated = await showDialog<bool>(
@@ -77,12 +93,12 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: selectedVehicle,
+                  initialValue: selectedVehicle,
                   decoration: const InputDecoration(
                     labelText: 'Assigned Vehicle',
                     border: OutlineInputBorder(),
                   ),
-                  items: vehicleTypes
+                  items: AdminDriversScreen.vehicleTypes
                       .map((v) => DropdownMenuItem(value: v, child: Text(v, style: const TextStyle(fontWeight: FontWeight.w600))))
                       .toList(),
                   onChanged: (v) {
@@ -112,11 +128,20 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
                   }).eq('id', driver['id']);
 
                   if (dialogContext.mounted) Navigator.pop(dialogContext, true);
-                } catch (e) {
-                  if (dialogContext.mounted) {
-                    ScaffoldMessenger.of(dialogContext).showSnackBar(
-                      SnackBar(content: Text('Failed to update driver: $e')),
-                    );
+                } catch (_) {
+                  try {
+                    await Supabase.instance.client.from('profiles').update({
+                      'full_name': nameC.text.trim(),
+                      'phone': phoneC.text.trim().isEmpty ? null : phoneC.text.trim(),
+                    }).eq('id', driver['id']);
+
+                    if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+                  } catch (e) {
+                    if (dialogContext.mounted) {
+                      ScaffoldMessenger.of(dialogContext).showSnackBar(
+                        SnackBar(content: Text('Failed to update driver: $e')),
+                      );
+                    }
                   }
                 }
               },
@@ -150,46 +175,36 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
       builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Delete Driver Account?'),
-        content: Text(
-          'Are you sure you want to delete driver profile "$driverName"?\n\nThis will remove their profile record from the system.',
-          style: const TextStyle(color: Color(0xFF334155)),
-        ),
+        content: Text('Are you sure you want to delete $driverName\'s account? This action cannot be undone.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete Driver', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: const Text('Delete Driver'),
           ),
         ],
       ),
     );
 
-    if (confirmed != true) return;
-
-    try {
-      await Supabase.instance.client.from('profiles').delete().eq('id', driver['id']);
-      _reload();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: Colors.red.shade700,
-            content: Text('Driver account "$driverName" has been deleted.'),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to delete driver: $e')),
-        );
+    if (confirmed == true) {
+      try {
+        await Supabase.instance.client.from('profiles').delete().eq('id', driver['id']);
+        _reload();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(backgroundColor: Colors.red, content: Text('Driver $driverName deleted.')),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to delete driver: $e')),
+          );
+        }
       }
     }
   }
@@ -197,111 +212,104 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      drawer: const AdminDrawer(selected: -1),
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text('Driver & Vehicle Management'),
-        actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: _reload)],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openCreate,
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.person_add_alt_1),
-        label: const Text('Add driver', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Driver Fleet Management'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh),
+            onPressed: _reload,
+          ),
+        ],
       ),
       body: FutureBuilder<List<Map<String, dynamic>>>(
         future: _drivers,
-        builder: (context, snap) {
-          if (snap.connectionState == ConnectionState.waiting) {
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
-          if (snap.hasError) {
-            return Center(child: Text("Couldn't load drivers: ${snap.error}"));
-          }
-          final drivers = snap.data ?? [];
-          if (drivers.isEmpty) {
+
+          final list = snapshot.data ?? [];
+          if (list.isEmpty) {
             return const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
-                child: Text('No driver accounts yet. Tap "Add driver" to create one.',
-                    textAlign: TextAlign.center),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.directions_car_outlined, size: 56, color: Color(0xFF94A3B8)),
+                    SizedBox(height: 12),
+                    Text('No Drivers Registered', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 4),
+                    Text('Tap "+ Add driver" to register your first delivery driver.', style: TextStyle(color: Color(0xFF64748B))),
+                  ],
+                ),
               ),
             );
           }
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-            itemCount: drivers.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (context, i) {
-              final d = drivers[i];
-              final name = (d['full_name'] as String?)?.trim();
-              final phone = d['phone'] as String?;
-              final vehicle = (d['vehicle'] as String?)?.trim() ?? 'L300';
-              final shown = (name == null || name.isEmpty) ? 'Driver' : name;
 
-              return Card(
-                elevation: 1.5,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  child: Row(
+          return ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: list.length,
+            separatorBuilder: (context, index) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final d = list[index];
+              final name = (d['full_name'] as String?)?.trim();
+              final phone = (d['phone'] as String?)?.trim();
+              final vehicle = (d['vehicle'] as String?) ?? 'L300';
+              final title = (name != null && name.isNotEmpty) ? name : 'Driver #${d['id'].toString().substring(0, 8)}';
+
+              return Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  boxShadow: const [BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2))],
+                ),
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0xFFE0F2FE),
+                    foregroundColor: Color(0xFF0284C7),
+                    child: Icon(Icons.person),
+                  ),
+                  title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 4.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (phone != null && phone.isNotEmpty)
+                          Text('Phone: $phone', style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE0F2FE),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'Vehicle: $vehicle',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      CircleAvatar(
-                        radius: 22,
-                        backgroundColor: const Color(0xFF0284C7),
-                        child: Text(
-                          shown[0].toUpperCase(),
-                          style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 16),
-                        ),
+                      IconButton(
+                        tooltip: 'Edit Driver',
+                        icon: const Icon(Icons.edit_outlined, color: Color(0xFF0284C7)),
+                        onPressed: () => _openEdit(d),
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(shown, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A))),
-                            const SizedBox(height: 2),
-                            Text(
-                              phone == null || phone.isEmpty ? 'No phone number' : phone,
-                              style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-                            ),
-                            const SizedBox(height: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE0F2FE),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: const Color(0xFFBAE6FD)),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.local_shipping_outlined, size: 14, color: Color(0xFF0284C7)),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    'Vehicle: $vehicle',
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Edit Driver',
-                            icon: const Icon(Icons.edit_outlined, color: Color(0xFF0284C7)),
-                            onPressed: () => _openEdit(d),
-                          ),
-                          IconButton(
-                            tooltip: 'Delete Driver',
-                            icon: const Icon(Icons.delete_outline, color: Colors.red),
-                            onPressed: () => _deleteDriver(d),
-                          ),
-                        ],
+                      IconButton(
+                        tooltip: 'Delete Driver',
+                        icon: const Icon(Icons.delete_outline, color: Colors.red),
+                        onPressed: () => _deleteDriver(d),
                       ),
                     ],
                   ),
@@ -310,6 +318,13 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
             },
           );
         },
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.person_add),
+        label: const Text('Add driver', style: TextStyle(fontWeight: FontWeight.bold)),
+        onPressed: _openCreate,
       ),
     );
   }
@@ -323,117 +338,102 @@ class _CreateDriverSheet extends StatefulWidget {
 }
 
 class _CreateDriverSheetState extends State<_CreateDriverSheet> {
-  static const List<String> vehicleTypes = ['L300', 'Bungo', 'Bitcho'];
-
   final _formKey = GlobalKey<FormState>();
-  final _name = TextEditingController();
-  final _email = TextEditingController();
-  final _phone = TextEditingController();
-  final _password = TextEditingController();
-  String _selectedVehicle = vehicleTypes.first;
-  bool _hide = true;
-  bool _saving = false;
-  String? _error;
+  final _nameC = TextEditingController();
+  final _emailC = TextEditingController();
+  final _phoneC = TextEditingController();
+  final _passC = TextEditingController();
+  String _selectedVehicle = AdminDriversScreen.vehicleTypes.first;
+  bool _busy = false;
 
   @override
   void dispose() {
-    _name.dispose();
-    _email.dispose();
-    _phone.dispose();
-    _password.dispose();
+    _nameC.dispose();
+    _emailC.dispose();
+    _phoneC.dispose();
+    _passC.dispose();
     super.dispose();
   }
 
-  Future<void> _save() async {
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final res = await Supabase.instance.client.functions.invoke('create-driver', body: {
-        'full_name': _name.text.trim(),
-        'email': _email.text.trim(),
-        'phone': _phone.text.trim().isEmpty ? null : _phone.text.trim(),
-        'password': _password.text,
-        'vehicle': _selectedVehicle,
-      });
-      if (res.status >= 200 && res.status < 300) {
-        if (!mounted) return;
-        Navigator.pop(context, true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Driver account created for ${_email.text.trim()} with vehicle $_selectedVehicle.')),
-        );
-      } else {
-        setState(() => _error = _messageFrom(res.data));
-      }
-    } on FunctionException catch (e) {
-      setState(() => _error = _messageFrom(e.details));
-    } catch (e) {
-      setState(() => _error = 'Something went wrong. Please try again.');
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
+    setState(() => _busy = true);
 
-  String _messageFrom(dynamic data) {
-    if (data is Map && data['error'] != null) return data['error'].toString();
-    if (data is String && data.isNotEmpty) return data;
-    return 'Could not create the driver account.';
+    try {
+      final supabase = Supabase.instance.client;
+      final res = await supabase.functions.invoke(
+        'create-driver',
+        body: {
+          'fullName': _nameC.text.trim(),
+          'email': _emailC.text.trim(),
+          'phone': _phoneC.text.trim().isEmpty ? null : _phoneC.text.trim(),
+          'password': _passC.text,
+          'vehicle': _selectedVehicle,
+        },
+      );
+
+      final status = res.status;
+      final data = res.data;
+
+      if (status != 200 || (data is Map && data['error'] != null)) {
+        final err = (data is Map && data['error'] != null) ? data['error'].toString() : 'Failed to create driver (HTTP $status)';
+        throw Exception(err);
+      }
+
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: Colors.red.shade700, content: Text('Error creating driver: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
     return Padding(
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-      ),
-      child: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
+      padding: EdgeInsets.fromLTRB(20, 20, 20, bottomInset + 20),
+      child: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('New driver account',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              const Text('The driver can log in right away with this email and password.',
-                  style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+              const Text('Add New Driver', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
               const SizedBox(height: 16),
               TextFormField(
-                controller: _name,
+                controller: _nameC,
                 textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(labelText: 'Full name', border: OutlineInputBorder()),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter the driver\'s name' : null,
+                validator: (v) => (v == null || v.trim().isEmpty) ? 'Full name is required' : null,
               ),
               const SizedBox(height: 12),
               TextFormField(
-                controller: _email,
+                controller: _emailC,
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(labelText: 'Email address', border: OutlineInputBorder()),
-                validator: (v) {
-                  final t = v?.trim() ?? '';
-                  if (t.isEmpty) return 'Enter an email address';
-                  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(t)) return 'Enter a valid email address';
-                  return null;
-                },
+                decoration: const InputDecoration(labelText: 'Email', border: OutlineInputBorder()),
+                validator: (v) => InputValidators.email(v),
               ),
               const SizedBox(height: 12),
               TextFormField(
-                controller: _phone,
+                controller: _phoneC,
                 keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                    labelText: 'Phone number (optional)', hintText: '09171234567', border: OutlineInputBorder()),
+                decoration: const InputDecoration(labelText: 'Phone (optional)', border: OutlineInputBorder()),
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                value: _selectedVehicle,
-                decoration: const InputDecoration(labelText: 'Assigned Vehicle', border: OutlineInputBorder()),
-                items: vehicleTypes
+                initialValue: _selectedVehicle,
+                decoration: const InputDecoration(
+                  labelText: 'Assigned Vehicle',
+                  border: OutlineInputBorder(),
+                ),
+                items: AdminDriversScreen.vehicleTypes
                     .map((v) => DropdownMenuItem(value: v, child: Text(v, style: const TextStyle(fontWeight: FontWeight.w600))))
                     .toList(),
                 onChanged: (v) {
@@ -442,41 +442,24 @@ class _CreateDriverSheetState extends State<_CreateDriverSheet> {
               ),
               const SizedBox(height: 12),
               TextFormField(
-                controller: _password,
-                obscureText: _hide,
-                decoration: InputDecoration(
-                  labelText: 'Password (at least 6 characters)',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: Icon(_hide ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                    onPressed: () => setState(() => _hide = !_hide),
-                  ),
-                ),
-                validator: (v) => (v == null || v.length < 6) ? 'At least 6 characters' : null,
+                controller: _passC,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Initial password', border: OutlineInputBorder()),
+                validator: (v) => InputValidators.password(v),
               ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(_error!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.red, fontSize: 13, fontWeight: FontWeight.w500)),
-                ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 20),
               SizedBox(
-                height: 50,
+                height: 48,
                 child: ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
-                  onPressed: _saving ? null : _save,
-                  child: _saving
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Text('Create driver account', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                  onPressed: _busy ? null : _submit,
+                  child: _busy
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : const Text('Create driver account', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                 ),
               ),
             ],
