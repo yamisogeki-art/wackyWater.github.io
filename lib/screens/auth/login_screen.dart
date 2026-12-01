@@ -6,6 +6,7 @@ import '../../widgets/brand_header.dart';
 import '../../widgets/water_ripple_scaffold.dart';
 import '../../widgets/watery_button.dart';
 import '../../services/kyc_service.dart';
+import 'forgot_password_screen.dart';
 import 'register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -108,10 +109,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: TextButton(
                       style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero),
                       onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text("Password reset isn't set up yet - contact admin to reset your password."),
-                          ),
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
                         );
                       },
                       child: const Text('Forgot Password?', style: TextStyle(color: AppColors.primary, fontSize: 13)),
