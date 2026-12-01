@@ -4,9 +4,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'admin_drawer.dart';
 
 /// Admin: assign open orders to drivers.
+///  - Combines sub-areas for Ipil and R.T. Lim into single combined barangay schedules.
 ///  - "Select All" assigns every open order to one driver at once.
-///  - Otherwise, orders are assigned barangay by barangay.
-///  - Orders cannot be assigned one by one.
+///  - Assign Delivery button displays assigned driver's name once assigned.
 class DeliveryRequestsScreen extends StatefulWidget {
   const DeliveryRequestsScreen({super.key});
 
@@ -49,7 +49,6 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
     }
   }
 
-  /// Loads barangay and customer details for the orders on screen (outside of build).
   void _ensureDetails(List<Map<String, dynamic>> orders) {
     final addrIds = orders
         .map((r) => r['address_id'])
@@ -96,17 +95,22 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
       final n = (m.first['full_name'] as String?)?.trim();
       if (n != null && n.isNotEmpty) return n;
     }
-    return 'Driver';
+    return id.length > 8 ? id.substring(0, 8) : id;
   }
 
+  /// Groups sub-areas for Ipil and R.T. Lim into single combined barangay schedules.
   String _areaOf(Map<String, dynamic> order) {
-    final a = (_addresses[order['address_id']]?['area'] as String?)?.trim();
-    return (a != null && a.isNotEmpty) ? a : _unassigned;
+    final rawArea = (_addresses[order['address_id']]?['area'] as String?)?.trim();
+    if (rawArea == null || rawArea.isEmpty) return _unassigned;
+
+    final clean = rawArea.toLowerCase();
+    if (clean.contains('ipil')) return 'Barangay Ipil (Combined)';
+    if (clean.contains('r.t. lim') || clean.contains('rt lim') || clean.contains('lim')) return 'Barangay R.T. Lim (Combined)';
+    return rawArea;
   }
 
   int _gallons(Map<String, dynamic> o) => (o['gallons_requested'] as num?)?.toInt() ?? 0;
 
-  /// Orders that can still be given to a driver (not on the road, not delivered).
   bool _assignable(Map<String, dynamic> o) => o['status'] == 'pending' || o['status'] == 'assigned';
 
   Future<void> _assign({
@@ -171,8 +175,6 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
       content: Text(text),
     ));
   }
-
-  // ------------------------------------------------------------------ UI
 
   InputDecoration _decoration(String label) => InputDecoration(
         labelText: label,
@@ -246,7 +248,7 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
             child: Row(children: [
               const Icon(Icons.local_shipping_outlined, size: 14, color: Color(0xFF15803D)),
               const SizedBox(width: 4),
-              Text('Driver: ${_driverName(driverId)}', style: const TextStyle(fontSize: 12, color: Color(0xFF15803D), fontWeight: FontWeight.w600)),
+              Text('Assigned to: ${_driverName(driverId)}', style: const TextStyle(fontSize: 12, color: Color(0xFF15803D), fontWeight: FontWeight.bold)),
             ]),
           ),
       ]),
@@ -262,11 +264,22 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
     final chosen = _groupDriver[barangay];
     final canAssign = orders.any(_assignable);
 
+    // Find currently assigned driver for this group if any
+    final assignedOrders = orders.where((o) => o['driver_id'] != null).toList();
+    final String? groupAssignedDriverId = assignedOrders.isNotEmpty ? assignedOrders.first['driver_id'] as String? : null;
+    final String? effectiveDriverId = chosen ?? groupAssignedDriverId;
+
     final parts = [
       if (pending > 0) '$pending pending',
       if (assigned > 0) '$assigned assigned',
       if (inTransit > 0) '$inTransit on the way',
     ];
+
+    // Determine Assign Button Label based on driver assignment status
+    String buttonText = 'Assign';
+    if (effectiveDriverId != null) {
+      buttonText = 'Assigned: ${_driverName(effectiveDriverId)}';
+    }
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -277,7 +290,6 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
         boxShadow: const [BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2))],
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        // Header: tap to show or hide the orders
         InkWell(
           borderRadius: BorderRadius.vertical(top: const Radius.circular(16), bottom: Radius.circular(open ? 0 : 16)),
           onTap: () => setState(() => open ? _expanded.remove(barangay) : _expanded.add(barangay)),
@@ -311,7 +323,6 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
           ),
         ),
 
-        // Assign this whole barangay (hidden while "Select All" is on)
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child: _selectAll
@@ -321,26 +332,34 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
                   Expanded(child: Text('Included in "Select All"', style: TextStyle(fontSize: 12.5, color: Color(0xFF0369A1), fontWeight: FontWeight.w600))),
                 ])
               : !canAssign
-                  ? const Text('Nothing left to assign in this barangay.', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)))
-                  : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Expanded(
-                        child: _driverDropdown(
-                          value: chosen,
+                  ? Text(
+                      effectiveDriverId != null ? 'Assigned to ${_driverName(effectiveDriverId)}' : 'Nothing left to assign in this barangay.',
+                      style: const TextStyle(fontSize: 12.5, color: Color(0xFF15803D), fontWeight: FontWeight.bold),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _driverDropdown(
+                          value: effectiveDriverId,
                           label: 'Assign $barangay to',
                           onChanged: (v) => setState(() => _groupDriver[barangay] = v),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        height: 46,
-                        child: FilledButton(
-                          onPressed: (_busy || chosen == null)
-                              ? null
-                              : () => _assign(orders: orders, driverId: chosen, label: barangay),
-                          child: const Text('Assign'),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 46,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: effectiveDriverId != null ? const Color(0xFF15803D) : const Color(0xFF0284C7),
+                            ),
+                            onPressed: (_busy || effectiveDriverId == null)
+                                ? null
+                                : () => _assign(orders: orders, driverId: effectiveDriverId, label: barangay),
+                            icon: Icon(effectiveDriverId != null ? Icons.check_circle : Icons.person_add_alt_1, size: 18),
+                            label: Text(buttonText, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                          ),
                         ),
-                      ),
-                    ]),
+                      ],
+                    ),
         ),
 
         if (open) ...orders.map(_orderTile),
@@ -460,7 +479,7 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
                               : () => _assign(orders: assignableAll, driverId: _allDriverId!, label: 'all barangays'),
                           child: _busy
                               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : const Text('Assign all'),
+                              : Text(_allDriverId != null ? 'Assigned: ${_driverName(_allDriverId)}' : 'Assign All', style: const TextStyle(fontWeight: FontWeight.bold)),
                         ),
                       ),
                     ]),
