@@ -9,7 +9,6 @@ import '../../services/forecast_service.dart';
 import '../../widgets/confirm_logout.dart';
 import 'admin_announcements_screen.dart';
 import 'admin_drawer.dart';
-import 'admin_emergency_reports_screen.dart';
 
 /// How many gallons one delivery trip carries. Used only for the "Estimated Trips" figure.
 /// Change it to match your truck.
@@ -129,8 +128,6 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   final _service = ForecastService();
   final _db = Supabase.instance.client;
   late Future<_DashboardData> _future;
-  late final Stream<List<Map<String, dynamic>>> _openAlerts =
-      _db.from('emergency_reports').stream(primaryKey: ['id']).eq('status', 'open');
   bool _autoTried = false;
   bool _refreshing = false;
   String? _serverNote;
@@ -204,61 +201,103 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   }
 
   Future<void> _editFee() async {
-    await showDialog<void>(
+    final current = await DeliveryFeeService.fetchRates(refresh: true);
+    if (!mounted) return;
+
+    final baseC = TextEditingController(text: current.baseTier.toStringAsFixed(2));
+    final rtLimC = TextEditingController(text: current.rtLimTier.toStringAsFixed(2));
+    final ipilC = TextEditingController(text: current.ipilTier.toStringAsFixed(2));
+    String? error;
+
+    final saved = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Delivery Fee Structure', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: const SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Delivery fees are automatically calculated based on customer location distance tiers:',
-                style: TextStyle(fontSize: 13, color: Color(0xFF334155)),
-              ),
-              SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('• Base / Local Tier (Tungawan):', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                  Text('₱5.00', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0284C7))),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Configure Delivery Fee Tiers', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Update the delivery fee rates applied based on distance meter range from Libertad station:',
+                  style: TextStyle(fontSize: 12.5, color: Color(0xFF334155)),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: baseC,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    prefixText: '₱ ',
+                    labelText: 'Base / Local Tier (≤ 10 km)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: rtLimC,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    prefixText: '₱ ',
+                    labelText: 'RT Lim Range Tier (10 - 30 km)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ipilC,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    prefixText: '₱ ',
+                    labelText: 'Ipil Range Tier (> 30 km)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(error!, style: const TextStyle(color: Colors.red, fontSize: 12)),
                 ],
-              ),
-              SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('• Mid Tier (R.T. Lim distance):', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                  Text('₱10.00', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0284C7))),
-                ],
-              ),
-              SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('• Far Tier (Ipil distance):', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                  Text('₱15.00', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0284C7))),
-                ],
-              ),
-              SizedBox(height: 14),
-              Text(
-                'This distance-based rate matrix applies to all new customer orders and delivery transactions.',
-                style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontStyle: FontStyle.italic),
-              ),
-            ],
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+              onPressed: () async {
+                final b = double.tryParse(baseC.text.trim());
+                final r = double.tryParse(rtLimC.text.trim());
+                final i = double.tryParse(ipilC.text.trim());
+                if (b == null || r == null || i == null || b < 0 || r < 0 || i < 0) {
+                  setDialogState(() => error = 'Please enter valid positive rate amounts.');
+                  return;
+                }
+                await DeliveryFeeService.saveRates(base: b, rtLim: r, ipil: i);
+                if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+              },
+              child: const Text('Save Rates', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
         ),
-        actions: [
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('OK', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-        ],
       ),
     );
+
+    baseC.dispose();
+    rtLimC.dispose();
+    ipilC.dispose();
+
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFF10B981),
+          content: Text('Delivery fee structure updated successfully.'),
+        ),
+      );
+    }
   }
 
   Future<void> _logout() async {

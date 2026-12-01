@@ -1,4 +1,5 @@
 import 'dart:math';
+import '../services/delivery_fee_service.dart';
 import '../utils/validators.dart';
 
 /// Fixed rate card for water refill products.
@@ -10,9 +11,9 @@ const double libertadLat = 7.5819;
 const double libertadLng = 122.4005;
 
 /// Distance threshold bounds in meters:
-/// - Base / Short Distance Range: <= 10,000 meters (10 km) -> ₱5
-/// - RT Lim Distance Range: 10,001 meters to 30,000 meters (10 - 30 km) -> ₱10
-/// - Ipil Distance Range: > 30,000 meters (> 30 km) -> ₱15
+/// - Base / Short Distance Range: <= 10,000 meters (10 km) -> ₱5 (configurable)
+/// - RT Lim Distance Range: 10,001 meters to 30,000 meters (10 - 30 km) -> ₱10 (configurable)
+/// - Ipil Distance Range: > 30,000 meters (> 30 km) -> ₱15 (configurable)
 const double baseRangeMaxMeters = 10000.0;
 const double rtLimRangeMaxMeters = 30000.0;
 
@@ -26,12 +27,13 @@ double calculateDistanceMeters(double lat1, double lon1, double lat2, double lon
   return 12742000 * asin(sqrt(a)); // 2 * R * asin... (R = 6,371,000 m)
 }
 
-/// Calculates distance-based delivery fee (₱5, ₱10, ₱15) from coordinates or fallback area.
+/// Calculates distance-based delivery fee from coordinates or fallback area using admin configurable rates.
 ({double fee, double distanceKm, String label, String note}) calculateDeliveryFeeDetails({
   double? lat,
   double? lng,
   String? areaOrAddress,
 }) {
+  final rates = DeliveryFeeService.currentRates;
   double distanceMeters = 0.0;
   bool hasCoords = lat != null && lng != null && lat != 0.0 && lng != 0.0;
 
@@ -46,16 +48,16 @@ double calculateDistanceMeters(double lat1, double lon1, double lat2, double lon
   if (hasCoords) {
     final distKm = distanceMeters / 1000.0;
     if (distanceMeters <= baseRangeMaxMeters) {
-      fee = 5.0;
-      label = 'Base Range (${distKm.toStringAsFixed(1)} km • ₱5.00)';
+      fee = rates.baseTier;
+      label = 'Base Range (${distKm.toStringAsFixed(1)} km • ₱${fee.toStringAsFixed(2)})';
       note = 'Short distance from Libertad station';
     } else if (distanceMeters <= rtLimRangeMaxMeters) {
-      fee = 10.0;
-      label = 'RT Lim Range (${distKm.toStringAsFixed(1)} km • ₱10.00)';
+      fee = rates.rtLimTier;
+      label = 'RT Lim Range (${distKm.toStringAsFixed(1)} km • ₱${fee.toStringAsFixed(2)})';
       note = 'Matches RT Lim distance meter range';
     } else {
-      fee = 15.0;
-      label = 'Ipil Range (${distKm.toStringAsFixed(1)} km • ₱15.00)';
+      fee = rates.ipilTier;
+      label = 'Ipil Range (${distKm.toStringAsFixed(1)} km • ₱${fee.toStringAsFixed(2)})';
       note = 'Matches Ipil distance meter range';
     }
     return (fee: fee, distanceKm: distKm, label: label, note: note);
@@ -64,16 +66,16 @@ double calculateDistanceMeters(double lat1, double lon1, double lat2, double lon
   // Fallback if coordinates missing: map by barangay/area name
   final cleanArea = (areaOrAddress ?? '').toLowerCase();
   if (cleanArea.contains('ipil')) {
-    fee = 15.0;
-    label = 'Ipil Range (₱15.00)';
+    fee = rates.ipilTier;
+    label = 'Ipil Range (₱${fee.toStringAsFixed(2)})';
     note = 'Fallback: Area matches Ipil range';
   } else if (cleanArea.contains('r.t. lim') || cleanArea.contains('rt lim') || cleanArea.contains('lim')) {
-    fee = 10.0;
-    label = 'RT Lim Range (₱10.00)';
+    fee = rates.rtLimTier;
+    label = 'RT Lim Range (₱${fee.toStringAsFixed(2)})';
     note = 'Fallback: Area matches RT Lim range';
   } else {
-    fee = 5.0;
-    label = 'Base / Short Distance Range (₱5.00)';
+    fee = rates.baseTier;
+    label = 'Base / Short Distance Range (₱${fee.toStringAsFixed(2)})';
     note = 'Default base location tier';
   }
 

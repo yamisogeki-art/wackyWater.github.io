@@ -292,9 +292,9 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
                                         ),
                                         const SizedBox(width: 8),
                                         // Payment Method Badge
-                                        Text(
+                                        const Text(
                                           paymentMethod,
-                                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
                                         ),
                                       ],
                                     ),

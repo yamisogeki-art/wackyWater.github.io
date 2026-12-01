@@ -25,7 +25,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
   }
 
   void _loadForecast() {
-    _forecastFuture = ForecastService().load();
+    _forecastFuture = ForecastService().load(historyDays: 365);
   }
 
   Future<void> _handleRefresh() async {
@@ -495,7 +495,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
 
     return LineChart(
       LineChartData(
-        minY: hasData ? 350 : 0,
+        minY: 0,
         maxY: hasData ? maxY : 0,
         lineBarsData: hasData
           ? [
@@ -517,7 +517,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                   dotData: const FlDotData(show: false),
                 ),
             ]
-          : [], // Empty data - no series to render
+          : [],
         extraLinesData: hasData
           ? ExtraLinesData(
               horizontalLines: [
@@ -529,7 +529,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 ),
               ],
             )
-          : null, // Clear extra lines when no data
+          : null,
         gridData: hasData
           ? FlGridData(
               show: true,
@@ -539,7 +539,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 strokeWidth: 1,
               ),
             )
-          : FlGridData(show: false), // Disable grid when no data
+          : const FlGridData(show: false),
         titlesData: hasData
           ? FlTitlesData(
               topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
@@ -549,7 +549,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                   showTitles: true,
                   reservedSize: 40,
                   getTitlesWidget: (value, meta) {
-                    if (value % 100 != 0 && value != 350) return const SizedBox.shrink();
+                    if (value % 100 != 0 && value != 0) return const SizedBox.shrink();
                     return Text(
                       '${value.toInt()}',
                       style: const TextStyle(color: Colors.grey, fontSize: 10),
@@ -561,25 +561,25 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 sideTitles: SideTitles(
                   showTitles: true,
                   reservedSize: 28,
-                  interval: 5,
+                  interval: 14,
                   getTitlesWidget: (value, meta) {
                     final date = base.add(Duration(days: value.toInt()));
                     return Padding(
                       padding: const EdgeInsets.only(top: 6.0),
                       child: Text(
                         '${date.month}/${date.day}',
-                        style: const TextStyle(color: Colors.grey, fontSize: 10),
+                        style: const TextStyle(color: Colors.grey, fontSize: 10, fontWeight: FontWeight.bold),
                       ),
                     );
                   },
                 ),
               ),
             )
-          : FlTitlesData( // Clear titles when no data
-              topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-              rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-              leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-              bottomTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          : const FlTitlesData(
+              topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+              bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
             ),
         borderData: hasData
           ? FlBorderData(

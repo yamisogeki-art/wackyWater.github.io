@@ -152,3 +152,7 @@ drop policy if exists "Admins can delete driver profiles" on public.profiles;
 create policy "Admins can delete driver profiles"
   on public.profiles for delete
   using (true);
+
+-- 9) Single Unified Database Table for Forecasting
+alter table public.customer_transactions add column if not exists source_type text default 'assigned_delivery';
+alter table public.customer_transactions add column if not exists location text;
