@@ -1,6 +1,6 @@
 # Wacky Water Database Schema Documentation
 
-This document describes the complete Supabase PostgreSQL database tables, columns, relationships, and data flows for **Assigned Orders in Driver App**, **Driver Add Record**, **Admin Sales Records**, and the **Demand Forecasting Pipeline**.
+This document describes the complete Supabase PostgreSQL database tables, columns, relationships, and data flows for **Assigned Orders in Driver App**, **Driver Add Record**, **Admin Sales Records**, **Demand Forecasting Pipeline**, and **Email Verification / Forgot Password OTPs**.
 
 ---
 
@@ -103,3 +103,35 @@ This document describes the complete Supabase PostgreSQL database tables, column
 | **`key`** | `text` | **Primary Key** | Setting key (`'delivery_tier_base'`, `'delivery_tier_rt_lim'`, `'delivery_tier_ipil'`). |
 | **`value`** | `numeric` | `NOT NULL` | Configured fee amount in PHP (e.g. `5.0`, `10.0`, `15.0`). |
 | **`updated_at`** | `timestamptz` | Default `now()` | Timestamp when fee rule was last edited by admin. |
+
+---
+
+## 7. `email_otps` Table
+> **Module**: Email Verification (KYC Registration) & Forgot Password Reset  
+> **Purpose**: Stores 6-digit email OTPs, hashed verification codes, failed attempt limits, expiration timers, and single-use password reset tokens.
+
+| Column Name | Data Type | Key / Constraint | Description |
+| :--- | :--- | :--- | :--- |
+| **`id`** | `uuid` | **Primary Key** | Unique OTP request identifier (`gen_random_uuid()`). |
+| **`email`** | `text` | `NOT NULL` | Recipient email address. |
+| **`ip`** | `text` | `NOT NULL` | IP address of requester (for security rate-limiting). |
+| **`code_hash`** | `text` | `NOT NULL` | SHA-256 hashed 6-digit OTP code (`000000` to `999999`). |
+| **`attempts`** | `integer` | Default `0` | Failed verification attempts (invalidates OTP after 5 wrong tries). |
+| **`expires_at`** | `timestamptz` | `NOT NULL` | Expiration timestamp (valid for 10 minutes). |
+| **`verified_at`** | `timestamptz` | Optional | Timestamp when OTP code was successfully verified. |
+| **`token_hash`** | `text` | Optional | SHA-256 hashed single-use token for password reset completion. |
+| **`token_expires_at`** | `timestamptz` | Optional | Reset token expiration timestamp (valid for 15 minutes). |
+| **`created_at`** | `timestamptz` | Default `now()` | Timestamp when OTP request was generated. |
+
+---
+
+## 8. `registration_attempts` Table
+> **Module**: Security Rate-Limiting for Email Verification & Forgot Password  
+> **Purpose**: Tracks IP and email request frequencies to prevent spam or brute-force OTP flooding.
+
+| Column Name | Data Type | Key / Constraint | Description |
+| :--- | :--- | :--- | :--- |
+| **`id`** | `uuid` | **Primary Key** | Unique attempt identifier (`gen_random_uuid()`). |
+| **`ip`** | `text` | `NOT NULL` | Requester IP address. |
+| **`email`** | `text` | `NOT NULL` | Target email address. |
+| **`created_at`** | `timestamptz` | Default `now()` | Timestamp of request attempt. |
