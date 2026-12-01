@@ -3,8 +3,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/brand_header.dart';
+import '../../widgets/water_ripple_scaffold.dart';
+import '../../widgets/watery_button.dart';
 import '../../services/kyc_service.dart';
-import '../../utils/validators.dart';
 import 'register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -43,12 +44,10 @@ class _LoginScreenState extends State<LoginScreen> {
         password: _passwordController.text,
       );
 
-      // Upload any KYC files saved on this device during registration
-      // (needed when email confirmation was required before login).
       try {
         await KycService.submitPendingIfAny();
       } catch (_) {
-        // Don't block login; the files stay on the device and retry next login.
+        // Don't block login
       }
     } on AuthException catch (e) {
       setState(() => _errorMessage = e.message);
@@ -61,8 +60,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
+    return WaterRippleScaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -128,23 +126,10 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                   const SizedBox(height: 20),
-                  SizedBox(
-                    height: 52,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      onPressed: _isLoading ? null : _signIn,
-                      child: _isLoading
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                            )
-                          : const Text('LOGIN', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
-                    ),
+                  WateryButton(
+                    label: _isLoading ? 'LOGGING IN...' : 'LOGIN',
+                    icon: Icons.login,
+                    onPressed: _isLoading ? null : _signIn,
                   ),
                   const SizedBox(height: 20),
                   Row(

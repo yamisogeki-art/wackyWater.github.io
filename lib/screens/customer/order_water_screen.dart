@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../widgets/announcement_banner.dart';
+import '../../widgets/water_ripple_scaffold.dart';
+import '../../widgets/watery_button.dart';
 import '../../constants/pricing.dart';
 import '../../theme/app_colors.dart';
 import 'order_success_screen.dart';
@@ -226,8 +228,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
   Widget build(BuildContext context) {
     final feeInfo = _feeDetails;
 
-    return Scaffold(
-      backgroundColor: Colors.white,
+    return WaterRippleScaffold(
       appBar: AppBar(title: const Text('Order Water')),
       body: SafeArea(
         child: Column(
@@ -370,20 +371,10 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-              child: SizedBox(
-                height: 52,
-                width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  onPressed: _isLoading ? null : _confirmAndPlaceOrder,
-                  child: _isLoading
-                      ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : const Text('PLACE ORDER', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                ),
+              child: WateryButton(
+                label: _isLoading ? 'PLACING ORDER...' : 'PLACE ORDER',
+                icon: Icons.water_drop,
+                onPressed: _isLoading ? null : _confirmAndPlaceOrder,
               ),
             ),
           ],

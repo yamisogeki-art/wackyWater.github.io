@@ -30,8 +30,8 @@ class ForecastResult {
 
 class ForecastService {
   final _db = Supabase.instance.client;
-  static const String _cacheKey = 'cached_forecast_result_v2';
-  static const String _cacheTimestampKey = 'cached_forecast_timestamp_v2';
+  static const String _cacheKey = 'cached_forecast_result_v6';
+  static const String _cacheTimestampKey = 'cached_forecast_timestamp_v6';
 
   /// November 3 through November 29, 2026 LightGBM demand forecasts
   /// trained on Wacky_Water_Sales_Table (1).xlsx (2,515 sales records).
@@ -65,8 +65,8 @@ class ForecastService {
     DemandPoint(DateTime(2026, 11, 29), 243.5),
   ];
 
-  /// Loads history and forecast data.
-  Future<ForecastResult> load({int historyDays = 30}) async {
+  /// Loads history and forecast data from November 3, 2026 onwards.
+  Future<ForecastResult> load({int historyDays = 365}) async {
     try {
       List<DemandPoint> history = [];
       List<DemandPoint> forecast = [];
@@ -107,11 +107,12 @@ class ForecastService {
         }
       }
 
-      // 2. Fetch Forecast Data
+      // 2. Fetch Forecast Data for November 3, 2026 onwards
       try {
         final f = await _db
             .from('forecasts')
             .select('forecast_date,predicted_gallons,model_version')
+            .gte('forecast_date', '2026-11-03')
             .order('forecast_date')
             .timeout(const Duration(seconds: 6));
 
@@ -128,8 +129,8 @@ class ForecastService {
         debugPrint('Forecast table query error: $e');
       }
 
-      // Fallback to official November 3-29 dataset if database table is empty
-      if (forecast.isEmpty) {
+      // Guarantee November 3-29, 2026 forecast dataset if DB has no November 3+ data
+      if (forecast.isEmpty || forecast.first.date.isBefore(DateTime(2026, 11, 3))) {
         forecast = novemberSalesTableForecast;
         modelVer = 'LightGBM v1.2 (Wacky Water Sales Table)';
         _seedForecastToDatabase(forecast, modelVer);
@@ -169,7 +170,6 @@ class ForecastService {
   }
 
   /// Triggers a fresh ML model forecast generation on the FastAPI backend server.
-  /// Falls back gracefully to database/verified ML forecast dataset if offline or 404.
   Future<ForecastResult> triggerServerForecast() async {
     final targetUrl = '$resolvedApiBaseUrl/forecast';
     final uri = Uri.parse(targetUrl);

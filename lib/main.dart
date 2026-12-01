@@ -3,7 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'screens/auth/login_screen.dart';
 import 'screens/role_router.dart';
-import 'theme/app_theme.dart';
+import 'theme/water_theme.dart';
 
 // Supabase project credentials
 const String supabaseUrl = 'https://hsrsuuyqqtyqeutcvorp.supabase.co';
@@ -31,8 +31,7 @@ class WackySmartApp extends StatelessWidget {
     return MaterialApp(
       title: 'Wacky Water',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme,
-      // AuthGate handles the logic of showing Login or the App Home
+      theme: WaterTheme.theme,
       home: const AuthGate(),
     );
   }
@@ -49,7 +48,6 @@ class _AuthGateState extends State<AuthGate> {
   @override
   void initState() {
     super.initState();
-    // Listen to auth changes and rebuild UI (shows login or home automatically)
     Supabase.instance.client.auth.onAuthStateChange.listen((data) {
       if (mounted) setState(() {});
     });
@@ -63,7 +61,6 @@ class _AuthGateState extends State<AuthGate> {
       return const LoginScreen();
     }
 
-    // Logged in => Route to correct screen based on role (Customer/Admin/Driver)
     return const RoleRouter();
   }
 }
