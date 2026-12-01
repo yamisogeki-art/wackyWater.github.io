@@ -5,7 +5,7 @@ import '../../utils/format.dart';
 import 'admin_drawer.dart';
 
 /// Admin screen for reviewing and editing driver-submitted water sales records.
-/// Grouped into expandable Month and Day sections with structured data columns.
+/// Grouped into expandable Month and Day sections with structured DataTable columns.
 class DailyTransactionsScreen extends StatefulWidget {
   const DailyTransactionsScreen({super.key});
 
@@ -333,129 +333,101 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     }
   }
 
-  // ---- Structured Record Row ----
-  Widget _buildRecordRow(Map<String, dynamic> t) {
-    final dateRaw = t['transaction_date'] ?? t['created_at'];
-    DateTime dateVal = DateTime.now();
-    if (dateRaw != null) {
-      dateVal = DateTime.tryParse(dateRaw.toString()) ?? DateTime.now();
-    }
+  // ---- Record DataTable for Day Section ----
+  Widget _buildDayDataTable(List<Map<String, dynamic>> dayRecords) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: DataTable(
+        headingRowHeight: 38,
+        dataRowMinHeight: 42,
+        dataRowMaxHeight: 48,
+        headingRowColor: WidgetStateProperty.all(const Color(0xFFE2E8F0)),
+        columnSpacing: 16,
+        horizontalMargin: 12,
+        columns: const [
+          DataColumn(label: Text('Date', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+          DataColumn(label: Text('Time', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+          DataColumn(label: Text('Quantity', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+          DataColumn(label: Text('Total Amount Paid', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+          DataColumn(label: Text('Barangay / Location', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+          DataColumn(label: Text('Gallon Type', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+          DataColumn(label: Text('Customer Type', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+          DataColumn(label: Text('Name', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+          DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+        ],
+        rows: dayRecords.map((t) {
+          final dateRaw = t['transaction_date'] ?? t['created_at'];
+          DateTime dateVal = DateTime.now();
+          if (dateRaw != null) {
+            dateVal = DateTime.tryParse(dateRaw.toString()) ?? DateTime.now();
+          }
 
-    final dateFormatted = '${dateVal.month}/${dateVal.day}/${dateVal.year}';
-    final timeFormatted = formatTime12(dateVal);
+          final dateFormatted = '${dateVal.month}/${dateVal.day}/${dateVal.year}';
+          final timeFormatted = formatTime12(dateVal);
 
-    final customerId = t['customer_id']?.toString();
-    final rawName = t['customer_name']?.toString();
-    final name = (rawName != null && rawName.trim().isNotEmpty)
-        ? rawName.trim()
-        : _nameFor(customerId);
+          final customerId = t['customer_id']?.toString();
+          final rawName = t['customer_name']?.toString();
+          final name = (rawName != null && rawName.trim().isNotEmpty)
+              ? rawName.trim()
+              : _nameFor(customerId);
 
-    final isWalkIn = customerId == null;
-    final customerType = isWalkIn ? 'Walk-in' : 'App';
+          final isWalkIn = customerId == null;
+          final customerType = isWalkIn ? 'Walk-in' : 'App';
 
-    final rawOrderType = t['order_type']?.toString() ?? 'refill';
-    final gallonType = rawOrderType == 'exchange' ? 'Exchange' : 'Refill';
+          final rawOrderType = t['order_type']?.toString() ?? 'refill';
+          final gallonType = rawOrderType == 'exchange' ? 'Exchange' : 'Refill';
 
-    String location = t['location'] ?? t['address_line'] ?? t['area'] ?? '';
-    if (location.isEmpty) location = 'Tungawan';
+          String location = t['location'] ?? t['address_line'] ?? t['area'] ?? '';
+          if (location.isEmpty) location = 'Tungawan';
 
-    final gallonsNum = (t['gallons'] as num?)?.toDouble() ?? 0.0;
-    final totalPaid = _totalOf(t);
+          final gallonsNum = (t['gallons'] as num?)?.toDouble() ?? 0.0;
+          final totalPaid = _totalOf(t);
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9))),
-      ),
-      child: Row(
-        children: [
-          // Date & Time
-          SizedBox(
-            width: 85,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(dateFormatted, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A))),
-                Text(timeFormatted, style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-
-          // Name & Customer Type
-          Expanded(
-            flex: 3,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0F172A)), overflow: TextOverflow.ellipsis),
+          return DataRow(
+            cells: [
+              DataCell(Text(dateFormatted, style: const TextStyle(fontSize: 11.5, color: Color(0xFF0F172A)))),
+              DataCell(Text(timeFormatted, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)))),
+              DataCell(Text('${_fmtNum(gallonsNum)} Gal', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+              DataCell(Text(_money(totalPaid), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Color(0xFF15803D)))),
+              DataCell(Text(location, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155)))),
+              DataCell(Text(gallonType, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF0284C7)))),
+              DataCell(
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: isWalkIn ? const Color(0xFFFEF3C7) : const Color(0xFFE0F2FE),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    customerType,
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: isWalkIn ? const Color(0xFFB45309) : const Color(0xFF0369A1)),
+                  ),
+                ),
+              ),
+              DataCell(Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A)))),
+              DataCell(
                 Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: isWalkIn ? const Color(0xFFFEF3C7) : const Color(0xFFE0F2FE),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        customerType,
-                        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: isWalkIn ? const Color(0xFFB45309) : const Color(0xFF0369A1)),
-                      ),
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF0284C7)),
+                      onPressed: () => _editTransaction(t),
                     ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(location, style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)), overflow: TextOverflow.ellipsis),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                      onPressed: () => _deleteTransaction(t),
                     ),
                   ],
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-
-          // Quantity & Type
-          SizedBox(
-            width: 70,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('${_fmtNum(gallonsNum)} Gal', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A))),
-                Text(gallonType, style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-
-          // Total Paid
-          SizedBox(
-            width: 75,
-            child: Text(
-              _money(totalPaid),
-              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Color(0xFF15803D)),
-              textAlign: TextAlign.right,
-            ),
-          ),
-
-          // Edit/Delete Actions
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-                icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF0284C7)),
-                onPressed: () => _editTransaction(t),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-                icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
-                onPressed: () => _deleteTransaction(t),
               ),
             ],
-          ),
-        ],
+          );
+        }).toList(),
       ),
     );
   }
@@ -507,9 +479,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
-            child: Column(
-              children: today.map(_buildRecordRow).toList(),
-            ),
+            child: _buildDayDataTable(today),
           ),
       ],
     );
@@ -680,9 +650,9 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
                           ),
                         ),
 
-                        // ---- RECORDS TABLE FOR THIS DAY ----
+                        // ---- RECORDS DATA TABLE FOR THIS DAY ----
                         if (!isDayCollapsed)
-                          ...dayRecords.map(_buildRecordRow),
+                          _buildDayDataTable(dayRecords),
                       ],
                     ),
                   );
