@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../widgets/water_ripple_scaffold.dart';
 import '../../services/kyc_service.dart';
 import '../../utils/validators.dart';
 
@@ -486,8 +487,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       'Step 2 of 2: Enter the 6-digit OTP code sent to your email',
     ];
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+    return WaterRippleScaffold(
       appBar: AppBar(
         title: const Text('Create Account'),
         leading: BackButton(onPressed: _isLoading ? null : _back),

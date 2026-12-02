@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/kyc_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/validators.dart';
+import '../../widgets/water_ripple_scaffold.dart';
 import '../../widgets/brand_header.dart';
 
 /// Forgot Password Flow matching thesis flowchart:
@@ -170,12 +171,25 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     });
 
     try {
+      final email = _emailController.text.trim().toLowerCase();
       final newPassword = _newPasswordController.text;
+      final token = _emailToken;
 
-      // Update password via Supabase Auth
-      await Supabase.instance.client.auth.updateUser(
-        UserAttributes(password: newPassword),
+      final res = await Supabase.instance.client.functions.invoke(
+        'reset-password',
+        body: {
+          'email': email,
+          'token': token,
+          'new_password': newPassword,
+        },
       );
+
+      if (res.status != 200 || (res.data is Map && res.data['error'] != null)) {
+        final err = (res.data is Map && res.data['error'] != null)
+            ? res.data['error'].toString()
+            : 'Failed to reset password (HTTP ${res.status})';
+        throw Exception(err);
+      }
 
       if (!mounted) return;
 
@@ -285,8 +299,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
+    return WaterRippleScaffold(
       appBar: AppBar(title: const Text('Forgot Password')),
       body: SafeArea(
         child: Center(

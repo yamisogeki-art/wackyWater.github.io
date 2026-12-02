@@ -73,7 +73,6 @@ class _WaterRippleScaffoldState extends State<WaterRippleScaffold>
         },
         child: Stack(
           children: [
-            // Ambient water gradient + gentle wave + interactive touch ripples
             Positioned.fill(
               child: IgnorePointer(
                 child: AnimatedBuilder(
@@ -90,7 +89,6 @@ class _WaterRippleScaffoldState extends State<WaterRippleScaffold>
                 ),
               ),
             ),
-            // Foreground app content
             widget.body,
           ],
         ),
@@ -112,36 +110,53 @@ class _WaterSurfacePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 1. Soft aquatic background gradient
+    // 1. Aquatic background gradient matching Wacky Water theme
     final bgPaint = Paint()
       ..shader = const LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: [
-          Color(0xFFE6F4FE),
-          Color(0xFFF5FAFF),
-          Color(0xFFDDF0FD),
+          Color(0xFFE0F2FE),
+          Color(0xFFBAE6FD),
+          Color(0xFF90E0EF),
         ],
       ).createShader(Offset.zero & size);
     canvas.drawRect(Offset.zero & size, bgPaint);
 
-    // 2. Subtle ambient wave layer near bottom
-    final wavePath = Path()..moveTo(0, size.height);
-    final baseHeight = size.height * 0.84;
-    for (double x = 0; x <= size.width; x += 8) {
-      final y = baseHeight +
-          math.sin((x / size.width * 2 * math.pi) + wavePhase) * 10 +
-          math.cos((x / size.width * 3 * math.pi) - wavePhase) * 6;
-      wavePath.lineTo(x, y);
+    // 2. Smooth water wave curves at bottom
+    final wavePath1 = Path()..moveTo(0, size.height);
+    final baseHeight1 = size.height * 0.90;
+    for (double x = 0; x <= size.width; x += 4) {
+      final y = baseHeight1 +
+          math.sin((x / size.width * 2 * math.pi) + wavePhase) * 12 +
+          math.cos((x / size.width * 3 * math.pi) - wavePhase) * 8;
+      wavePath1.lineTo(x, y);
     }
-    wavePath
+    wavePath1
       ..lineTo(size.width, size.height)
       ..close();
 
-    final wavePaint = Paint()
-      ..color = WaterTheme.aquaBlue.withValues(alpha: 0.08)
+    final wavePaint1 = Paint()
+      ..color = const Color(0xFF0284C7).withValues(alpha: 0.35)
       ..style = PaintingStyle.fill;
-    canvas.drawPath(wavePath, wavePaint);
+    canvas.drawPath(wavePath1, wavePaint1);
+
+    final wavePath2 = Path()..moveTo(0, size.height);
+    final baseHeight2 = size.height * 0.93;
+    for (double x = 0; x <= size.width; x += 4) {
+      final y = baseHeight2 +
+          math.cos((x / size.width * 2 * math.pi) - wavePhase * 1.2) * 10 +
+          math.sin((x / size.width * 2.5 * math.pi) + wavePhase) * 6;
+      wavePath2.lineTo(x, y);
+    }
+    wavePath2
+      ..lineTo(size.width, size.height)
+      ..close();
+
+    final wavePaint2 = Paint()
+      ..color = const Color(0xFF026AA7).withValues(alpha: 0.55)
+      ..style = PaintingStyle.fill;
+    canvas.drawPath(wavePath2, wavePaint2);
 
     // 3. Concentric water ripples where the user touched
     final now = DateTime.now();

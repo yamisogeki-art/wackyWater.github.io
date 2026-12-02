@@ -3,102 +3,143 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Wacky Water: water refills delivered and tracked</title>
-<meta name="description" content="Order mineral or purified water refills from Wacky Water Refilling Station and track your driver live. Android app for Tungawan, Zamboanga Sibugay.">
-<meta name="theme-color" content="#1456C8">
-<meta property="og:title" content="Wacky Water: water refills delivered and tracked">
-<meta property="og:description" content="Order a refill, watch your driver arrive on the map, and get a photo when it is delivered.">
-<meta property="og:image" content="wackysmart-app-icon-1024.png">
+<title>Wacky Water: purified water refills, delivered to your door</title>
+<meta name="description" content="Order purified water refills from Wacky Water Refilling Station and get photo proof of delivery. Android app for Tungawan, Zamboanga Sibugay.">
+<meta name="theme-color" content="#0958D2">
+<meta property="og:title" content="Wacky Water: purified water refills, delivered to your door">
+<meta property="og:description" content="Order a purified water refill and get a photo when it is delivered.">
+<meta property="og:image" content="water-bg.jpg">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&display=swap" rel="stylesheet">
 <style>
-:root{--ink:#0B2447;--lagoon:#1456C8;--sky:#3DB0F2;--foam:#F1F8FE;--sun:#FFC93C;--mute:#4B5F7A}
+:root{--ink:#0B2447;--lagoon:#1456C8;--deep:#0958D2;--deep2:#063FA8;--sky:#3DB0F2;--foam:#EEF7FF;--sun:#FFC93C;--mute:#4B5F7A}
 *{box-sizing:border-box;margin:0;padding:0}
 html{scroll-behavior:smooth}
-body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:#fff;line-height:1.6}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--deep2);line-height:1.6;overflow-x:hidden}
 h1,h2,h3{font-family:"Bricolage Grotesque",system-ui,sans-serif;line-height:1.08;letter-spacing:-.02em}
 a{color:inherit}
 :focus-visible{outline:3px solid var(--sun);outline-offset:3px}
-.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px;position:relative}
 
-.hero{background:var(--lagoon);color:#fff;position:relative}
-.bar{display:flex;align-items:center;justify-content:space-between;padding:20px 0}
-.brand{display:flex;align-items:center;gap:12px;font-family:"Bricolage Grotesque",sans-serif;font-weight:800;font-size:20px;text-decoration:none}
-.brand img{width:40px;height:40px;border-radius:10px}
-.bar a.small{font-size:14px;font-weight:600;text-decoration:none;border-bottom:2px solid var(--sky)}
-.hero-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:40px;align-items:center;padding:40px 0 120px}
-h1{font-size:clamp(40px,6.4vw,72px);font-weight:800;margin-bottom:20px}
-.lead{font-size:18px;max-width:34em;color:#DCEBFF;margin-bottom:32px}
-.btn{display:inline-flex;align-items:center;gap:12px;background:var(--sun);color:var(--ink);font-weight:800;font-size:17px;padding:17px 28px;border-radius:999px;text-decoration:none;transition:transform .12s}
+/* waves */
+.wvbox{position:absolute;left:0;right:0;bottom:-1px;height:90px;overflow:hidden;pointer-events:none;line-height:0}
+.wvbox.top{top:-1px;bottom:auto;transform:scaleY(-1)}
+.wvbox svg{position:absolute;left:0;bottom:0;width:200%;height:100%;animation:drift 24s linear infinite}
+.wvbox svg.b{animation-duration:38s;animation-direction:reverse;opacity:.45;height:112%}
+.wvbox path{fill:currentColor}
+@keyframes drift{to{transform:translateX(-50%)}}
+
+/* image backgrounds */
+.imgbg{position:relative;background:#B2D6FB;overflow:hidden}
+.imgbg::before{content:"";position:absolute;inset:0;background:url(water-bg.jpg) left bottom/cover no-repeat}
+
+/* hero */
+.hero{min-height:clamp(700px,76vw,900px)}
+.hw{position:relative;padding:0 clamp(24px,5vw,80px) 130px clamp(24px,17vw,260px)}
+.bar{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+.brand{display:flex;align-items:center;gap:12px;font-family:"Bricolage Grotesque",sans-serif;font-weight:800;font-size:21px;text-decoration:none}
+.brand img{width:42px;height:42px;border-radius:11px;box-shadow:0 4px 12px rgba(9,88,210,.3)}
+.bar a.small{font-size:14px;font-weight:700;text-decoration:none;background:rgba(255,255,255,.7);padding:9px 16px;border-radius:999px;backdrop-filter:blur(6px)}
+.hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center;padding-top:34px}
+h1{font-size:clamp(42px,6vw,76px);font-weight:800;margin-bottom:20px}
+h1 span{color:var(--lagoon);display:block}
+.lead{font-size:18px;max-width:32em;color:#1E3A63;margin-bottom:28px}
+.pills{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:30px}
+.pills b{background:rgba(255,255,255,.75);border:1px solid #fff;font-size:13px;padding:6px 13px;border-radius:999px;backdrop-filter:blur(6px)}
+.btn{display:inline-flex;align-items:center;gap:12px;background:var(--sun);color:var(--ink);font-weight:800;font-size:17px;padding:17px 28px;border-radius:999px;text-decoration:none;box-shadow:0 8px 22px rgba(11,36,71,.22);transition:transform .12s}
 .btn:hover{transform:translateY(-2px)}
 .btn:active{transform:scale(.98)}
-.note{margin-top:14px;font-size:14px;color:#BBD6FA}
-.wave{position:absolute;left:0;right:0;bottom:-1px;display:block;width:100%;height:70px}
+.note{margin-top:14px;font-size:14px;color:#2A4670}
 
-.phone{justify-self:center;width:280px;height:540px;background:var(--ink);border-radius:42px;padding:10px;box-shadow:0 30px 60px rgba(5,20,50,.45);transform:rotate(3deg)}
+.phone{justify-self:center;width:280px;height:540px;background:var(--ink);border-radius:42px;padding:10px;box-shadow:0 30px 60px rgba(5,30,90,.4);transform:rotate(3deg)}
 .screen{position:relative;height:100%;background:var(--foam);border-radius:33px;overflow:hidden;color:var(--ink)}
-.map{position:absolute;inset:0 0 auto 0;width:260px;height:340px}
-.driver{position:absolute;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--lagoon);border:4px solid #fff;box-shadow:0 0 0 6px rgba(20,86,200,.25);offset-path:path("M30 290 V210 H130 V110 H215");offset-rotate:0deg;animation:drive 10s ease-in-out infinite alternate}
-@keyframes drive{from{offset-distance:0%}to{offset-distance:100%}}
+.oh{padding:30px 22px 6px}
+.oh small{font-size:12px;color:var(--mute)}
+.oh strong{display:block;font-family:"Bricolage Grotesque",sans-serif;font-size:22px;line-height:1.15;margin-top:4px}
+.st{list-style:none;padding:20px 22px}
+.st li{position:relative;padding:0 0 26px 34px;font-weight:700;font-size:15px}
+.st li span{display:block;font-weight:400;font-size:12.5px;color:var(--mute)}
+.st li::before{content:"";position:absolute;left:0;top:2px;width:18px;height:18px;border-radius:50%;border:3px solid #B9D6F2;background:#fff}
+.st li::after{content:"";position:absolute;left:8px;top:23px;bottom:3px;width:2px;background:#B9D6F2}
+.st li:last-child::after{display:none}
+.st li.done::before{background:var(--lagoon);border-color:var(--lagoon)}
+.st li.done::after{background:var(--lagoon)}
+.st li.now::before{background:var(--sun);border-color:var(--sun);box-shadow:0 0 0 6px rgba(255,201,60,.3);animation:pulse 2s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 11px rgba(255,201,60,0)}}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}
+.chips b{font-size:13px;padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.35)}
+.chips b.on{background:var(--sun);color:var(--ink);border-color:var(--sun)}
 .sheet{position:absolute;left:0;right:0;bottom:0;background:#fff;border-radius:26px 26px 0 0;padding:20px 20px 24px;box-shadow:0 -8px 24px rgba(11,36,71,.1)}
 .sheet strong{display:block;font-family:"Bricolage Grotesque",sans-serif;font-size:20px;line-height:1.2;margin-bottom:6px}
 .sheet span{font-size:13px;color:var(--mute)}
-.bar-eta{height:8px;border-radius:8px;background:#DCEBFA;margin-top:14px;overflow:hidden}
-.bar-eta i{display:block;height:100%;width:65%;background:var(--sky);border-radius:8px}
 
-section{padding:88px 0}
+/* sections */
+section{position:relative;padding:96px 0 120px}
 h2{font-size:clamp(30px,4.4vw,46px);font-weight:800;margin-bottom:16px}
-.intro{color:var(--mute);max-width:36em;font-size:18px;margin-bottom:44px}
+.intro{max-width:36em;font-size:18px;margin-bottom:44px}
 
-.feat{display:grid;grid-template-columns:1.1fr 1fr;gap:28px}
-.big{background:var(--ink);color:#fff;border-radius:28px;padding:40px}
+.deep{background:linear-gradient(180deg,var(--deep),var(--deep2));color:#fff;overflow:hidden;padding-top:40px}
+.deep .intro{color:#CFE3FF}
+.bub{position:absolute;border:2px solid rgba(255,255,255,.35);border-radius:50%;background:radial-gradient(circle at 30% 30%,rgba(255,255,255,.35),rgba(255,255,255,0) 60%);animation:rise 14s ease-in infinite;pointer-events:none}
+@keyframes rise{from{transform:translateY(60px);opacity:0}20%{opacity:1}to{transform:translateY(-220px);opacity:0}}
+.feat{display:grid;grid-template-columns:1.1fr 1fr;gap:36px;position:relative}
+.big{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);border-radius:28px;padding:40px;backdrop-filter:blur(6px)}
 .big h3{font-size:34px;margin-bottom:14px}
-.big p{color:#C6D8F0;max-width:26em}
-.big svg{margin-top:28px;width:100%;max-width:340px}
+.big p{color:#D7E7FF;max-width:26em}
 .list{display:flex;flex-direction:column}
-.row{padding:26px 0;border-bottom:2px solid #DCEBFA}
+.row{padding:26px 0;border-bottom:1px solid rgba(255,255,255,.22)}
 .row:first-child{padding-top:6px}
 .row:last-child{border-bottom:0}
 .row h3{font-size:24px;margin-bottom:6px}
-.row p{color:var(--mute)}
+.row p{color:#CFE3FF}
 
-.steps-bg{background:var(--foam)}
-ol.flow{list-style:none;counter-reset:s;display:grid;grid-template-columns:repeat(5,1fr);gap:0;margin-top:8px}
+.foam{background:var(--foam)}
+.foam .intro,.foam p{color:var(--mute)}
+ol.flow{list-style:none;counter-reset:s;display:grid;grid-template-columns:repeat(5,1fr);margin-top:8px}
 ol.flow li{counter-increment:s;position:relative;padding:56px 18px 0 0}
 ol.flow li::before{content:counter(s);position:absolute;top:0;left:0;width:40px;height:40px;border-radius:50%;background:var(--lagoon);color:#fff;font-family:"Bricolage Grotesque",sans-serif;font-weight:800;display:grid;place-items:center}
 ol.flow li::after{content:"";position:absolute;top:19px;left:48px;right:8px;height:2px;background:#B9D6F2}
 ol.flow li:last-child::after{display:none}
 ol.flow h3{font-size:19px;margin-bottom:6px}
-ol.flow p{font-size:14px;color:var(--mute)}
+ol.flow p{font-size:14px}
 .trust{margin-top:44px;background:#fff;border:2px solid var(--sky);border-radius:20px;padding:22px 26px;max-width:640px}
 .trust b{font-family:"Bricolage Grotesque",sans-serif;font-size:18px}
-.trust p{color:var(--mute);margin-top:4px}
+.trust p{margin-top:4px}
 
+.white{background:#fff}
 .install{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:start}
+.white .intro{color:var(--mute)}
 .install ol{padding-left:22px;color:var(--mute);font-size:16px}
 .install li{padding:9px 0 9px 6px}
 .install li b{color:var(--ink)}
 code{background:var(--foam);padding:2px 7px;border-radius:6px;font-size:.92em}
+.btn.blue{background:var(--lagoon);color:#fff}
 
-.cta{background:var(--lagoon);color:#fff;text-align:center;padding:80px 0}
-.cta img{width:96px;height:96px;border-radius:24px;margin-bottom:22px}
-.cta p{color:#DCEBFF;margin-bottom:28px}
-footer{background:var(--ink);color:#9FB6D6;font-size:13px;text-align:center;padding:26px 24px}
+.cta{padding:150px 0 150px;min-height:560px}
+.cta .wrap{max-width:none;padding:0 clamp(24px,5vw,80px) 0 clamp(24px,17vw,260px)}
+.cta h2{font-size:clamp(34px,5vw,58px);max-width:11em}
+.cta p{color:#1E3A63;font-size:18px;margin-bottom:28px;max-width:28em}
+footer{background:var(--deep);color:#B7D0F5;font-size:13px;text-align:center;padding:28px 24px}
 
 @media(max-width:860px){
-.hero-grid{grid-template-columns:1fr;padding-bottom:110px}
-.phone{transform:none}
+.hero{min-height:0}
+.imgbg::before{inset:auto 0 0 0;height:640px;background-size:auto 100%;-webkit-mask-image:linear-gradient(transparent,#000 22%);mask-image:linear-gradient(transparent,#000 22%)}
+.hw{padding:0 24px 120px}
+.hero-grid{grid-template-columns:1fr;padding-top:20px;gap:0}
+.phone{justify-self:end;transform:scale(.74);transform-origin:top right;margin:24px 0 -140px}
 .feat,.install{grid-template-columns:1fr;gap:32px}
 ol.flow{grid-template-columns:1fr;gap:28px}
 ol.flow li{padding:4px 0 0 56px}
 ol.flow li::after{display:none}
-section{padding:64px 0}
+section{padding:72px 0 110px}
 .big{padding:28px}
+.cta{padding:90px 0 150px;min-height:0}
+.cta .wrap{padding:0 24px}
 }
-@media(prefers-reduced-motion:reduce){.driver{animation:none;offset-distance:60%}.btn{transition:none}html{scroll-behavior:auto}}
+@media(prefers-reduced-motion:reduce){.st li.now::before{animation:none}.wvbox svg,.bub{animation:none}.btn{transition:none}html{scroll-behavior:auto}}
 </style>
 <script>
 if (window.location.hash && window.location.hash.includes('access_token')) {
@@ -108,90 +149,93 @@ if (window.location.hash && window.location.hash.includes('access_token')) {
 </head>
 <body>
 
-<header class="hero">
-  <div class="wrap">
+<header class="hero imgbg">
+  <div class="hw">
     <div class="bar">
       <a class="brand" href="#top"><img src="wackysmart-app-icon-1024.png" alt="">Wacky Water</a>
       <a class="small" href="#install">How to install</a>
     </div>
     <div class="hero-grid" id="top">
       <div>
-        <h1>Order a refill. Watch it arrive.</h1>
-        <p class="lead">Wacky Water Refilling Station now takes orders in an app. Pick mineral or purified water, follow your driver live on the map, and get a photo when it is at your door. Serving Tungawan, Zamboanga Sibugay.</p>
+        <h1>Pure and safe water<span>at your door.</span></h1>
+        <p class="lead">Order purified water refills from Wacky Water Refilling Station and get a photo when your delivery arrives. Serving Tungawan, Zamboanga Sibugay.</p>
+        <div class="pills"><b>Purified water only</b><b>Order status updates</b><b>Photo proof of delivery</b></div>
         <a class="btn" href="app-release.apk?v=1.3.0.13" download="WackyWater.apk">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Download APK for Android
         </a>
         <p class="note">Installs straight from the file. No Play Store needed.</p>
       </div>
-      <div class="phone" role="img" aria-label="App screen showing a delivery driver moving along a route toward the customer">
+      <div class="phone" role="img" aria-label="App screen showing an order moving from pending to assigned, on the way and delivered">
         <div class="screen">
-          <svg class="map" viewBox="0 0 260 340" aria-hidden="true">
-            <rect width="260" height="340" fill="#E6F2FC"/>
-            <g stroke="#fff" stroke-width="14"><path d="M0 210H260M0 110H260M130 0V340M30 0V340M215 0V340"/></g>
-            <rect x="150" y="215" width="55" height="60" rx="8" fill="#CFE6F8"/>
-            <rect x="45" y="20" width="70" height="70" rx="8" fill="#CFE6F8"/>
-            <path d="M30 290V210H130V110H215" fill="none" stroke="#3DB0F2" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1 12"/>
-            <circle cx="215" cy="110" r="13" fill="#FFC93C" stroke="#fff" stroke-width="4"/>
-            <path d="M209 111l4 4 8-9" fill="none" stroke="#0B2447" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <div class="driver"></div>
+          <div class="oh"><small>Your order</small><strong>3 gallons, purified refill</strong></div>
+          <ul class="st">
+            <li class="done">Order placed<span>Pending</span></li>
+            <li class="done">Driver assigned<span>Assigned</span></li>
+            <li class="now">On the way<span>Arriving soon</span></li>
+            <li>Delivered<span>Final price confirmed</span></li>
+          </ul>
           <div class="sheet">
-            <strong>Your driver is 6 minutes away</strong>
-            <span>3 gallons, purified refill</span>
-            <div class="bar-eta"><i></i></div>
+            <strong>Photo proof of delivery</strong>
+            <span>The driver sends a photo when your water arrives.</span>
           </div>
         </div>
       </div>
     </div>
   </div>
-  <svg class="wave" viewBox="0 0 1440 70" preserveAspectRatio="none" aria-hidden="true"><path d="M0 35C240 75 480 0 720 30S1200 70 1440 25V70H0Z" fill="#fff"/></svg>
+  <div class="wvbox" style="color:#0958D2"><svg class="b" viewBox="0 0 2880 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 50Q360 0 720 50T1440 50T2160 50T2880 50V120H0Z" style="fill:#3D8EF0"/></svg><svg viewBox="0 0 2880 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70Q360 20 720 70T1440 70T2160 70T2880 70V120H0Z"/></svg></div>
 </header>
 
 <main>
-<section>
+<section class="deep">
+  <span class="bub" style="left:6%;bottom:12%;width:26px;height:26px"></span>
+  <span class="bub" style="left:18%;bottom:30%;width:14px;height:14px;animation-delay:-5s"></span>
+  <span class="bub" style="right:8%;bottom:18%;width:34px;height:34px;animation-delay:-8s"></span>
+  <span class="bub" style="right:22%;bottom:40%;width:18px;height:18px;animation-delay:-2s"></span>
   <div class="wrap">
     <h2>Everything a refill needs, in one app</h2>
-    <p class="intro">From the first tap to the empty gallon at your door, you can see where your order is.</p>
+    <p class="intro">From the first tap to the gallon at your door, you can see the status of your order.</p>
     <div class="feat">
       <div class="big">
-        <h3>See your driver on the map</h3>
-        <p>No more asking when the water will arrive. Live GPS shows the driver moving toward your address as it happens.</p>
-        <svg viewBox="0 0 340 90" aria-hidden="true"><path d="M10 70H110V25H230V60H320" fill="none" stroke="#3DB0F2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1 11"/><circle cx="170" cy="25" r="10" fill="#3DB0F2" stroke="#fff" stroke-width="3"/><circle cx="320" cy="60" r="11" fill="#FFC93C"/></svg>
+        <h3>Follow your order</h3>
+        <p>From pending to delivered, the app shows each step of your order, so you always know where it stands.</p>
+        <div class="chips"><b>Pending</b><b>Assigned</b><b class="on">On the way</b><b>Delivered</b></div>
       </div>
       <div class="list">
-        <div class="row"><h3>Mineral and purified refills</h3><p>Choose the water you drink and how many gallons you need. Your order goes straight to the station.</p></div>
+        <div class="row"><h3>Purified water refills</h3><p>Choose how many gallons you need. Your order goes straight to the station.</p></div>
         <div class="row"><h3>Photo proof of delivery</h3><p>Every delivery ends with a photo from the driver, so you know your water arrived and where it was left.</p></div>
         <div class="row"><h3>Stock that is there when you order</h3><p>The station studies past orders to forecast demand, so it can prepare enough water for busy days.</p></div>
       </div>
     </div>
   </div>
+  <div class="wvbox" style="color:#EEF7FF"><svg class="b" viewBox="0 0 2880 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 50Q360 0 720 50T1440 50T2160 50T2880 50V120H0Z" style="fill:#9ACBF7"/></svg><svg viewBox="0 0 2880 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70Q360 20 720 70T1440 70T2160 70T2880 70V120H0Z"/></svg></div>
 </section>
 
-<section class="steps-bg">
+<section class="foam">
   <div class="wrap">
     <h2>From download to delivery</h2>
     <p class="intro">Set up takes a few minutes, and you only do it once.</p>
     <ol class="flow">
       <li><h3>Register</h3><p>Add your name, email and a password.</p></li>
+      <li><h3>Verify your email</h3><p>Enter the 6-digit code we send to your inbox.</p></li>
       <li><h3>Verify your ID</h3><p>Photograph a valid ID with your face visible.</p></li>
-      <li><h3>Take two selfies</h3><p>One neutral and one smiling, to match your ID.</p></li>
       <li><h3>Order a refill</h3><p>Orders open once your account is approved.</p></li>
-      <li><h3>Track and receive</h3><p>Follow the driver, then check your delivery photo.</p></li>
+      <li><h3>Receive your water</h3><p>Check the photo your driver sends on delivery.</p></li>
     </ol>
     <div class="trust">
       <b>Why we check your ID</b>
-      <p>Matching your selfies to your ID keeps every account tied to a real customer. If a check needs another look, the app shows your status and tells you what to resubmit.</p>
+      <p>Confirming your email and checking a valid ID keeps every account tied to a real customer. If a check needs another look, the app shows your status and tells you what to resubmit.</p>
     </div>
   </div>
+  <div class="wvbox" style="color:#fff"><svg class="b" viewBox="0 0 2880 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 50Q360 0 720 50T1440 50T2160 50T2880 50V120H0Z" style="fill:#CFE6FA"/></svg><svg viewBox="0 0 2880 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70Q360 20 720 70T1440 70T2160 70T2880 70V120H0Z"/></svg></div>
 </section>
 
-<section id="install">
+<section class="white" id="install">
   <div class="wrap install">
     <div>
       <h2>Get Wacky Water on your Android phone</h2>
       <p class="intro" style="margin-bottom:28px">Download the file, open it, and install. Your phone may ask for permission the first time.</p>
-      <a class="btn" href="app-release.apk?v=1.3.0.13" download="WackyWater.apk" style="background:var(--lagoon);color:#fff">
+      <a class="btn blue" href="app-release.apk?v=1.3.0.13" download="WackyWater.apk">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Download APK for Android
       </a>
@@ -206,13 +250,14 @@ if (window.location.hash && window.location.hash.includes('access_token')) {
   </div>
 </section>
 
-<div class="cta">
+<div class="cta imgbg">
+  <div class="wvbox top" style="color:#fff"><svg viewBox="0 0 2880 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70Q360 20 720 70T1440 70T2160 70T2880 70V120H0Z"/></svg></div>
   <div class="wrap">
-    <img src="wackysmart-app-icon-1024.png" alt="Wacky Water app icon">
     <h2>Your next refill is a few taps away</h2>
-    <p>Join your neighbors in Tungawan who order with Wacky Water.</p>
+    <p>Join your neighbors in Tungawan who order pure and safe water with Wacky Water.</p>
     <a class="btn" href="app-release.apk?v=1.3.0.13" download="WackyWater.apk">Download APK for Android</a>
   </div>
+  <div class="wvbox" style="color:#0958D2"><svg class="b" viewBox="0 0 2880 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 50Q360 0 720 50T1440 50T2160 50T2880 50V120H0Z" style="fill:#3D8EF0"/></svg><svg viewBox="0 0 2880 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70Q360 20 720 70T1440 70T2160 70T2880 70V120H0Z"/></svg></div>
 </div>
 </main>
 
