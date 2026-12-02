@@ -256,16 +256,21 @@ class DriverStopsController extends ChangeNotifier {
         '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
 
     try {
-      await _client.from('customer_transactions').insert({
-        'customer_id': stop.request['customer_id'],
-        'delivery_request_id': stop.id,
-        'transaction_date': dateStr,
-        'gallons': gallons,
-        'price_per_gallon': pricePerGallon,
-        'water_type': waterType,
-        'amount_paid': paidInFull ? gallons * pricePerGallon : 0,
-        'status': paidInFull ? 'paid' : 'unpaid',
-      });
+      try {
+        await _client.from('customer_transactions').insert({
+          'customer_id': stop.request['customer_id'],
+          'delivery_request_id': stop.id,
+          'transaction_date': dateStr,
+          'gallons': gallons,
+          'price_per_gallon': pricePerGallon,
+          'water_type': waterType,
+          'amount_paid': paidInFull ? gallons * pricePerGallon : 0,
+          'status': paidInFull ? 'paid' : 'unpaid',
+          'source_type': 'assigned_delivery',
+        });
+      } catch (txErr) {
+        debugPrint('customer_transactions insert note: $txErr');
+      }
 
       final update = {
         'status': 'delivered',

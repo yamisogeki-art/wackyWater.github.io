@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/kyc_service.dart';
 import '../../utils/validators.dart';
 
@@ -16,41 +14,23 @@ class RegisterScreen extends StatefulWidget {
 
 class _RegisterScreenState extends State<RegisterScreen> {
   static const _primary = Color(0xFF0284C7);
-  static const _idTypes = [
-    'Philippine National ID (PhilSys)',
-    "Driver's License",
-    'Passport',
-    'UMID',
-    'Postal ID',
-    "Voter's ID",
-    'PRC ID',
-  ];
 
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
-  final _picker = ImagePicker();
 
-  int _step = 0; // 0 = account, 1 = email code, 2 = ID, 3 = face
+  int _step = 0; // 0 = account info, 1 = email verification code
 
   // Email verification
   final _codeController = TextEditingController();
-  String? _emailToken; // proof that the email was verified
-  String? _verifiedEmail;
-  int _cooldown = 0; // seconds before a new code can be requested
+  int _cooldown = 0;
   Timer? _cooldownTimer;
   bool _isLoading = false;
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   String? _errorMessage;
-
-  // KYC state
-  String _idType = _idTypes.first;
-  File? _idImage;
-  File? _selfie;
-  File? _smileSelfie;
 
   @override
   void initState() {
@@ -83,8 +63,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool get _isPasswordStrong =>
       _hasMinLength && _hasUppercase && _hasLowercase && _hasNumber && _hasSpecialChar;
 
-  // ---------------- Step navigation ----------------
-
+  // Step 0 -> Step 1: Request Email OTP Code
   Future<void> _nextFromAccount() async {
     if (!_formKey.currentState!.validate()) return;
     if (!_isPasswordStrong) {
@@ -95,19 +74,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     final email = _emailController.text.trim().toLowerCase();
 
-    // Already verified this exact email earlier: no need to send another code.
-    if (_emailToken != null && _verifiedEmail == email) {
-      setState(() {
-        _errorMessage = null;
-        _step = 2;
-      });
-      return;
-    }
-
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
+
     final result = await KycService.sendEmailOtp(email);
     if (!mounted) return;
     setState(() => _isLoading = false);
@@ -117,6 +88,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (result.waitSeconds != null) _startCooldown(result.waitSeconds!);
       return;
     }
+
     _codeController.clear();
     _startCooldown(60);
     setState(() => _step = 1);
@@ -155,42 +127,101 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  Future<void> _verifyCode() async {
+  // Step 1: Verify Email OTP and Create Customer Account
+  Future<void> _verifyCodeAndRegister() async {
     final code = _codeController.text.trim();
     if (code.length != 6) {
       setState(() => _errorMessage = 'Enter the 6-digit code from your email.');
       return;
     }
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
+
     final email = _emailController.text.trim().toLowerCase();
+    final fullName = _nameController.text.trim();
+    final password = _passwordController.text;
+
     final result = await KycService.verifyEmailOtp(email, code);
     if (!mounted) return;
-    setState(() => _isLoading = false);
 
     if (!result.ok) {
-      setState(() => _errorMessage = result.message);
+      setState(() {
+        _isLoading = false;
+        _errorMessage = result.message;
+      });
       return;
     }
-    setState(() {
-      _emailToken = result.token;
-      _verifiedEmail = email;
-      _errorMessage = null;
-      _step = 2;
-    });
-  }
 
-  void _nextFromId() {
-    if (_idImage == null) {
-      setState(() => _errorMessage = 'Please upload a photo of your valid ID.');
-      return;
+    // OTP Verified! Create user account directly in Supabase
+    try {
+      await Supabase.instance.client.auth.signUp(
+        email: email,
+        password: password,
+        data: {
+          'full_name': fullName,
+          'role': 'customer',
+        },
+      );
+
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Column(
+            children: [
+              Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 64),
+              SizedBox(height: 12),
+              Text(
+                'Account Created!',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
+              ),
+            ],
+          ),
+          content: const Text(
+            'Your Wacky Water customer account has been created successfully. You can log in now.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 14, color: Color(0xFF475569)),
+          ),
+          actions: [
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _primary,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: () {
+                  Navigator.pop(dialogContext);
+                  if (mounted) Navigator.pop(context); // Return to login
+                },
+                child: const Text(
+                  'Continue to Login',
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    } on AuthException catch (e) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e.message;
+      });
+    } catch (e) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Could not create account: $e';
+      });
     }
-    setState(() {
-      _errorMessage = null;
-      _step = 3;
-    });
   }
 
   void _back() {
@@ -199,172 +230,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     } else {
       setState(() {
         _errorMessage = null;
-        // From the ID step, go back to the account form (the email code step is already done).
-        _step = _step == 2 ? 0 : _step - 1;
-      });
-    }
-  }
-
-  // ---------------- KYC capture ----------------
-
-  Future<void> _pickId(ImageSource source) async {
-    final picked = await _picker.pickImage(
-      source: source,
-      maxWidth: 1920,
-      imageQuality: 85,
-    );
-    if (picked == null) return;
-
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    final file = File(picked.path);
-    final result = await KycService.checkFace(file, FaceChallenge.idPhoto);
-
-    if (!mounted) return;
-    setState(() {
-      _isLoading = false;
-      if (result.ok) {
-        _idImage = file;
-      } else {
-        _idImage = null;
-        _errorMessage =
-            'We could not find a clear face photo on your ID. Retake it with the whole ID visible and no glare.';
-      }
-    });
-  }
-
-  Future<void> _captureSelfie(FaceChallenge challenge) async {
-    final picked = await _picker.pickImage(
-      source: ImageSource.camera,
-      preferredCameraDevice: CameraDevice.front,
-      maxWidth: 1280,
-      imageQuality: 85,
-    );
-    if (picked == null) return;
-
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    final file = File(picked.path);
-    final result = await KycService.checkFace(file, challenge);
-
-    if (!mounted) return;
-    setState(() {
-      _isLoading = false;
-      if (result.ok) {
-        if (challenge == FaceChallenge.neutral) {
-          _selfie = file;
-        } else {
-          _smileSelfie = file;
-        }
-      } else {
-        _errorMessage = result.message;
-      }
-    });
-  }
-
-  // ---------------- Register (faces must match the ID) ----------------
-
-  Future<void> _register() async {
-    if (_idImage == null || _selfie == null || _smileSelfie == null) {
-      setState(() => _errorMessage = 'Please add your ID and both face photos.');
-      return;
-    }
-
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    // The server compares the neutral face, the smiling face and the ID photo,
-    // and only creates the account if all of them show the same person.
-    final token = _emailToken;
-    if (token == null) {
-      setState(() {
-        _isLoading = false;
         _step = 0;
-        _errorMessage = 'Please verify your email first.';
       });
-      return;
     }
-
-    final result = await KycService.registerCustomer(
-      emailToken: token,
-      fullName: _nameController.text.trim(),
-      email: _emailController.text.trim(),
-      password: _passwordController.text,
-      idType: _idType,
-      idImage: _idImage!,
-      selfie: _selfie!,
-      smileSelfie: _smileSelfie!,
-    );
-
-    if (!mounted) return;
-    setState(() => _isLoading = false);
-
-    if (!result.ok) {
-      final expired = result.message.toLowerCase().contains('verify your email');
-      setState(() {
-        _errorMessage = result.message;
-        if (expired) {
-          _emailToken = null;
-          _verifiedEmail = null;
-          _step = 0;
-        }
-      });
-      return;
-    }
-
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Column(
-          children: [
-            Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 64),
-            SizedBox(height: 12),
-            Text(
-              'Account Created!',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
-            ),
-          ],
-        ),
-        content: const Text(
-          'Your face matched your ID. Welcome to Wacky Water! You can log in now.',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 14, color: Color(0xFF475569)),
-        ),
-        actions: [
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _primary,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                if (mounted) Navigator.pop(context);
-              },
-              child: const Text(
-                'Continue to Login',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
-
-  // ---------------- UI helpers ----------------
 
   InputDecoration _fieldDecoration(String label, IconData icon, {Widget? suffix}) {
     return InputDecoration(
@@ -402,9 +271,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Widget _stepIndicator() {
-    const labels = ['Account', 'Email', 'ID', 'Face'];
+    const labels = ['Account Info', 'Email Verification'];
     return Row(
-      children: List.generate(4, (i) {
+      children: List.generate(2, (i) {
         final active = i <= _step;
         return Expanded(
           child: Column(
@@ -433,39 +302,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  Widget _photoBox({
-    required File? file,
-    required String placeholder,
-    required IconData icon,
-    double height = 180,
-  }) {
-    return Container(
-      height: height,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: file != null ? const Color(0xFF10B981) : const Color(0xFFE2E8F0),
-          width: file != null ? 2 : 1,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: file != null
-          ? Image.file(file, fit: BoxFit.cover, width: double.infinity)
-          : Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 40, color: const Color(0xFF94A3B8)),
-                  const SizedBox(height: 8),
-                  Text(placeholder,
-                      style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
-                ],
-              ),
-            ),
-    );
-  }
-
   Widget _primaryButton(String label, VoidCallback? onPressed) {
     return SizedBox(
       height: 52,
@@ -488,8 +324,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  // ---------------- Steps ----------------
-
   Widget _accountStep() {
     return Form(
       key: _formKey,
@@ -500,14 +334,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
             controller: _nameController,
             textCapitalization: TextCapitalization.words,
             inputFormatters: [InputFormatters.lettersOnly],
-            decoration: _fieldDecoration('Full name (as shown on your ID)', Icons.person_outline),
+            decoration: _fieldDecoration('Full Name', Icons.person_outline),
             validator: (v) => InputValidators.lettersOnly(v, fieldName: 'Full name'),
           ),
           const SizedBox(height: 16),
           TextFormField(
             controller: _emailController,
             keyboardType: TextInputType.emailAddress,
-            decoration: _fieldDecoration('Email address', Icons.email_outlined),
+            decoration: _fieldDecoration('Email Address', Icons.email_outlined),
             validator: (v) => InputValidators.email(v),
           ),
           const SizedBox(height: 16),
@@ -539,7 +373,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Password Strength Requirements:',
+                    'Password Requirements:',
                     style: TextStyle(
                         fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155)),
                   ),
@@ -558,7 +392,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             controller: _confirmController,
             obscureText: _obscureConfirmPassword,
             decoration: _fieldDecoration(
-              'Confirm password',
+              'Confirm Password',
               Icons.lock_outline,
               suffix: IconButton(
                 icon: Icon(_obscureConfirmPassword
@@ -587,7 +421,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         const Icon(Icons.mark_email_read_outlined, size: 56, color: _primary),
         const SizedBox(height: 14),
         Text(
-          'We sent a 6-digit code to\n$email\nEnter it below to confirm this is your email.',
+          'We sent a 6-digit code to\n$email\nEnter it below to verify and complete your registration.',
           textAlign: TextAlign.center,
           style: const TextStyle(color: Color(0xFF475569), fontSize: 13.5, height: 1.4),
         ),
@@ -606,11 +440,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
             fillColor: Colors.white,
             border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
           ),
-          onSubmitted: (_) => _verifyCode(),
+          onSubmitted: (_) => _verifyCodeAndRegister(),
         ),
         if (_errorMessage != null) _errorText(),
         const SizedBox(height: 20),
-        _primaryButton('Verify email', _verifyCode),
+        _primaryButton('VERIFY CODE & CREATE ACCOUNT', _verifyCodeAndRegister),
         const SizedBox(height: 8),
         Center(
           child: TextButton(
@@ -633,95 +467,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  Widget _idStep() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text(
-          'Upload a clear photo of a valid government-issued ID. Make sure all four corners are visible, the text is readable, and there is no glare.',
-          style: TextStyle(color: Color(0xFF475569), fontSize: 13),
-        ),
-        const SizedBox(height: 16),
-        DropdownButtonFormField<String>(
-          initialValue: _idType,
-          decoration: _fieldDecoration('ID type', Icons.badge_outlined),
-          items: _idTypes
-              .map((t) => DropdownMenuItem(value: t, child: Text(t, overflow: TextOverflow.ellipsis)))
-              .toList(),
-          onChanged: (v) => setState(() => _idType = v ?? _idType),
-          isExpanded: true,
-        ),
-        const SizedBox(height: 16),
-        _photoBox(file: _idImage, placeholder: 'No ID photo yet', icon: Icons.credit_card),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _isLoading ? null : () => _pickId(ImageSource.camera),
-                icon: const Icon(Icons.photo_camera_outlined),
-                label: const Text('Take photo'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _isLoading ? null : () => _pickId(ImageSource.gallery),
-                icon: const Icon(Icons.upload_file_outlined),
-                label: const Text('Upload'),
-              ),
-            ),
-          ],
-        ),
-        if (_errorMessage != null) _errorText(),
-        const SizedBox(height: 24),
-        _primaryButton('Next: Face Verification', _nextFromId),
-      ],
-    );
-  }
-
-  Widget _faceStep() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text(
-          'Take a neutral selfie and a smiling selfie. Your account is created only if both faces match the photo on your ID. Use good lighting, remove glasses/masks/hats, and look straight at the camera.',
-          style: TextStyle(color: Color(0xFF475569), fontSize: 13),
-        ),
-        const SizedBox(height: 16),
-        const Text('1. Neutral face',
-            style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF334155))),
-        const SizedBox(height: 8),
-        _photoBox(
-            file: _selfie, placeholder: 'Neutral selfie', icon: Icons.face_outlined, height: 160),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _isLoading ? null : () => _captureSelfie(FaceChallenge.neutral),
-          icon: const Icon(Icons.photo_camera_front_outlined),
-          label: Text(_selfie == null ? 'Take selfie' : 'Retake'),
-        ),
-        const SizedBox(height: 16),
-        const Text('2. Smile',
-            style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF334155))),
-        const SizedBox(height: 8),
-        _photoBox(
-            file: _smileSelfie,
-            placeholder: 'Smiling selfie',
-            icon: Icons.sentiment_satisfied_alt_outlined,
-            height: 160),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _isLoading ? null : () => _captureSelfie(FaceChallenge.smile),
-          icon: const Icon(Icons.photo_camera_front_outlined),
-          label: Text(_smileSelfie == null ? 'Take selfie' : 'Retake'),
-        ),
-        if (_errorMessage != null) _errorText(),
-        const SizedBox(height: 24),
-        _primaryButton('Create Account', _register),
-      ],
-    );
-  }
-
   Widget _errorText() {
     return Padding(
       padding: const EdgeInsets.only(top: 14),
@@ -735,12 +480,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final titles = ['Join Wacky Water', 'Verify Your Email', 'Verify Your ID', 'Face Verification'];
+    final titles = ['Create Account', 'Verify Your Email'];
     final subtitles = [
-      'Create a customer account to order water refills',
-      'Step 2 of 4: enter the code we emailed you',
-      'Step 3 of 4: identity document',
-      'Step 4 of 4: confirm it is really you',
+      'Enter your details to order water refills',
+      'Step 2 of 2: Enter the 6-digit OTP code sent to your email',
     ];
 
     return Scaffold(
@@ -781,8 +524,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 const SizedBox(height: 24),
                 if (_step == 0) _accountStep(),
                 if (_step == 1) _emailStep(),
-                if (_step == 2) _idStep(),
-                if (_step == 3) _faceStep(),
                 const SizedBox(height: 14),
                 if (_step == 0)
                   TextButton(
