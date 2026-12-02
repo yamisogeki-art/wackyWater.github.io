@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../constants/pricing.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/format.dart';
+import '../../widgets/water_ripple_scaffold.dart';
 
 class OrderHistoryScreen extends StatefulWidget {
   const OrderHistoryScreen({super.key});
@@ -31,7 +32,6 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
         .eq('customer_id', userId as Object);
   }
 
-  /// (label, text color, background) for the status pill.
   (String, Color, Color) _pill(String status) {
     switch (status) {
       case 'delivered':
@@ -107,6 +107,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
       }).eq('id', order['id']);
 
       if (mounted) {
+        setState(() {}); // force state rebuild to reflect cancelled status immediately
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(backgroundColor: Colors.red, content: Text('Order has been cancelled.')),
         );
@@ -122,8 +123,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
+    return WaterRippleScaffold(
       appBar: AppBar(title: const Text('Order History')),
       body: StreamBuilder<List<Map<String, dynamic>>>(
         stream: _historyStream,

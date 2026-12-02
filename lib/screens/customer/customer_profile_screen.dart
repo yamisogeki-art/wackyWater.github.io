@@ -1,15 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../services/language_service.dart';
 import '../../widgets/confirm_logout.dart';
 import '../../theme/app_colors.dart';
-import '../../utils/validators.dart';
 import 'household_info_screen.dart';
 import 'saved_locations_screen.dart';
+import 'settings_screen.dart';
 
-/// "Profile" tab from the mockup's bottom navigation: who's signed in,
-/// shortcuts to household info / saved locations / order tracking, the
-/// contact number drivers see, and logout.
 class CustomerProfileScreen extends StatefulWidget {
   const CustomerProfileScreen({super.key});
 
@@ -40,7 +37,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     try {
       row = await Supabase.instance.client.from('profiles').select('full_name, phone').eq('id', userId).single();
     } catch (_) {
-      // `phone` column may not exist yet (see supabase_ui_update.sql).
       try {
         row = await Supabase.instance.client.from('profiles').select('full_name').eq('id', userId).single();
       } catch (_) {}
@@ -114,7 +110,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     final name = (_fullName == null || _fullName!.trim().isEmpty) ? 'Customer' : _fullName!.trim();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Profile')),
+      appBar: AppBar(title: Text(LanguageService.t('profile'))),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -136,6 +132,15 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                   Center(child: Text(_email!, style: const TextStyle(color: AppColors.textMuted))),
                 const SizedBox(height: 24),
                 _tile(
+                  icon: Icons.settings_outlined,
+                  title: LanguageService.t('settings'),
+                  subtitle: 'Account, Notifications, Language & Legal Info',
+                  onTap: () async {
+                    await Navigator.push(context, MaterialPageRoute(builder: (_) => const CustomerSettingsScreen()));
+                    _load();
+                  },
+                ),
+                _tile(
                   icon: Icons.home_work_outlined,
                   title: 'Household Information',
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HouseholdInfoScreen())),
@@ -154,10 +159,10 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                 const SizedBox(height: 24),
                 OutlinedButton.icon(
                   onPressed: () async {
-              if (await confirmLogout(context)) {
-                await Supabase.instance.client.auth.signOut();
-              }
-            },
+                    if (await confirmLogout(context)) {
+                      await Supabase.instance.client.auth.signOut();
+                    }
+                  },
                   icon: const Icon(Icons.logout),
                   label: const Text('LOGOUT'),
                   style: OutlinedButton.styleFrom(

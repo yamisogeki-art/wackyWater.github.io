@@ -27,7 +27,14 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
 
   double get _pricePerGallon => pricePerGallonFor(_waterType);
 
-  ({double fee, double distanceKm, String label, String note}) get _feeDetails =>
+  ({
+    double fee,
+    double distanceKm,
+    String label,
+    String note,
+    bool isOutOfCoverage,
+    String? coverageError,
+  }) get _feeDetails =>
       calculateDeliveryFeeDetails(lat: _selectedLat, lng: _selectedLng, areaOrAddress: _addressLabel);
 
   double get _deliveryFee => _feeDetails.fee;
@@ -86,6 +93,35 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
     if (_selectedAddressId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please select a delivery location first.')),
+      );
+      return;
+    }
+
+    final feeInfo = _feeDetails;
+    if (feeInfo.isOutOfCoverage) {
+      showDialog(
+        context: context,
+        builder: (c) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: Colors.red, size: 28),
+              SizedBox(width: 8),
+              Expanded(child: Text('Delivery Unserviced', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18))),
+            ],
+          ),
+          content: Text(
+            feeInfo.coverageError ?? 'Selected address is outside our delivery coverage zone.',
+            style: const TextStyle(fontSize: 13.5, color: Color(0xFF334155)),
+          ),
+          actions: [
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(c),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
       );
       return;
     }
@@ -240,6 +276,31 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const AnnouncementBanner(),
+
+                    if (feeInfo.isOutOfCoverage) ...[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.red.shade300),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.warning_amber_rounded, color: Colors.red, size: 24),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                feeInfo.coverageError ?? 'Selected location is outside our delivery coverage area.',
+                                style: const TextStyle(fontSize: 12, color: Color(0xFF991B1B), fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+
                     const Text('Exchange or Refill', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
                     const SizedBox(height: 8),
                     Row(
@@ -310,7 +371,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                               const Text('Delivery Fee', style: TextStyle(fontSize: 15, color: AppColors.textMuted)),
                               Text(
                                 feeInfo.label,
-                                style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                                style: TextStyle(fontSize: 11, color: feeInfo.isOutOfCoverage ? Colors.red : AppColors.textMuted, fontWeight: feeInfo.isOutOfCoverage ? FontWeight.bold : FontWeight.normal),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ],
@@ -372,9 +433,13 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
               child: WateryButton(
-                label: _isLoading ? 'PLACING ORDER...' : 'PLACE ORDER',
+                label: feeInfo.isOutOfCoverage
+                    ? 'OUT OF COVERAGE ZONE'
+                    : _isLoading
+                        ? 'PLACING ORDER...'
+                        : 'PLACE ORDER',
                 icon: Icons.water_drop,
-                onPressed: _isLoading ? null : _confirmAndPlaceOrder,
+                onPressed: (feeInfo.isOutOfCoverage || _isLoading) ? null : _confirmAndPlaceOrder,
               ),
             ),
           ],

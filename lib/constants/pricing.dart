@@ -10,6 +10,9 @@ const double mineralPricePerGallon = 20.0;
 const double libertadLat = 7.5819;
 const double libertadLng = 122.4005;
 
+/// Max delivery coverage radius: 50,000 meters (50 km)
+const double maxCoverageMeters = 50000.0;
+
 /// Distance threshold bounds in meters:
 /// - Base / Short Distance Range: <= 10,000 meters (10 km) -> ₱5 (configurable)
 /// - RT Lim Distance Range: 10,001 meters to 30,000 meters (10 - 30 km) -> ₱10 (configurable)
@@ -27,8 +30,15 @@ double calculateDistanceMeters(double lat1, double lon1, double lat2, double lon
   return 12742000 * asin(sqrt(a)); // 2 * R * asin... (R = 6,371,000 m)
 }
 
-/// Calculates distance-based delivery fee from coordinates or fallback area using admin configurable rates.
-({double fee, double distanceKm, String label, String note}) calculateDeliveryFeeDetails({
+/// Calculates distance-based delivery fee and enforces GPS/area coverage validation bounds.
+({
+  double fee,
+  double distanceKm,
+  String label,
+  String note,
+  bool isOutOfCoverage,
+  String? coverageError,
+}) calculateDeliveryFeeDetails({
   double? lat,
   double? lng,
   String? areaOrAddress,
@@ -38,7 +48,44 @@ double calculateDistanceMeters(double lat1, double lon1, double lat2, double lon
   bool hasCoords = lat != null && lng != null && lat != 0.0 && lng != 0.0;
 
   if (hasCoords) {
-    distanceMeters = calculateDistanceMeters(libertadLat, libertadLng, lat!, lng!);
+    distanceMeters = calculateDistanceMeters(libertadLat, libertadLng, lat, lng);
+  }
+
+  // 1. Check GPS radius coverage limit (max 50 km)
+  if (hasCoords && distanceMeters > maxCoverageMeters) {
+    final distKm = distanceMeters / 1000.0;
+    return (
+      fee: 0.0,
+      distanceKm: distKm,
+      label: 'Out of Delivery Coverage Zone (${distKm.toStringAsFixed(1)} km)',
+      note: 'Location exceeds 50 km coverage limit from Libertad station hub.',
+      isOutOfCoverage: true,
+      coverageError:
+          'Your selected location (${distKm.toStringAsFixed(1)} km away) is outside our delivery coverage zone (max 50 km). Please select a valid address in Tungawan, R.T. Lim, or Ipil.',
+    );
+  }
+
+  // 2. Check area name coverage bounds if coordinates missing
+  final cleanArea = (areaOrAddress ?? '').toLowerCase();
+  final isSupportedArea = cleanArea.contains('tungawan') ||
+      cleanArea.contains('libertad') ||
+      cleanArea.contains('r.t. lim') ||
+      cleanArea.contains('rt lim') ||
+      cleanArea.contains('lim') ||
+      cleanArea.contains('ipil') ||
+      cleanArea.contains('zamboanga sibugay') ||
+      cleanArea.isEmpty;
+
+  if (!isSupportedArea && !hasCoords) {
+    return (
+      fee: 0.0,
+      distanceKm: 0.0,
+      label: 'Unrecognized / Out of Coverage Area',
+      note: 'Area is not within Tungawan, R.T. Lim, or Ipil corridor.',
+      isOutOfCoverage: true,
+      coverageError:
+          'The selected delivery location is outside our service area. Delivery is only available in Tungawan, R.T. Lim, and Ipil.',
+    );
   }
 
   double fee;
@@ -60,11 +107,10 @@ double calculateDistanceMeters(double lat1, double lon1, double lat2, double lon
       label = 'Ipil Range (${distKm.toStringAsFixed(1)} km • ₱${fee.toStringAsFixed(2)})';
       note = 'Matches Ipil distance meter range';
     }
-    return (fee: fee, distanceKm: distKm, label: label, note: note);
+    return (fee: fee, distanceKm: distKm, label: label, note: note, isOutOfCoverage: false, coverageError: null);
   }
 
-  // Fallback if coordinates missing: map by barangay/area name
-  final cleanArea = (areaOrAddress ?? '').toLowerCase();
+  // Fallback if coordinates missing
   if (cleanArea.contains('ipil')) {
     fee = rates.ipilTier;
     label = 'Ipil Range (₱${fee.toStringAsFixed(2)})';
@@ -79,7 +125,7 @@ double calculateDistanceMeters(double lat1, double lon1, double lat2, double lon
     note = 'Default base location tier';
   }
 
-  return (fee: fee, distanceKm: 0.0, label: label, note: note);
+  return (fee: fee, distanceKm: 0.0, label: label, note: note, isOutOfCoverage: false, coverageError: null);
 }
 
 double deliveryFeeForArea(String? areaOrAddress) {

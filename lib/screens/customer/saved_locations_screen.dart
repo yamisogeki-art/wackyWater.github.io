@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../constants/service_areas.dart';
 import '../../utils/validators.dart';
+import '../../widgets/water_ripple_scaffold.dart';
 
 class SavedLocationsScreen extends StatefulWidget {
   final bool isPicker;
@@ -19,7 +20,6 @@ class SavedLocationsScreen extends StatefulWidget {
 }
 
 class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
-  // Zamboanga Sibugay center coordinates covering Tungawan, R.T. Lim, and Ipil
   static const LatLng _defaultCenter = LatLng(7.6800, 122.4800);
 
   final _mapController = MapController();
@@ -112,7 +112,6 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
     }
   }
 
-  // ---- Automatically find the barangay for the pinned point ----
   int _detectToken = 0;
   String? _areaHint;
 
@@ -124,7 +123,6 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
-  /// Matches names returned by the map service against the app's service areas.
   String? _matchArea(List<String> candidates) {
     for (final c in candidates) {
       final nc = _norm(c);
@@ -182,7 +180,6 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       debugPrint('Barangay lookup failed: $e');
     }
 
-    // Ignore the result if the user already moved the pin again.
     if (!mounted || token != _detectToken) return;
     setState(() {
       if (matched != null) {
@@ -265,11 +262,20 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
     );
 
     if (confirmed == true) {
-      await Supabase.instance.client.from('customer_addresses').delete().eq('id', addr['id']);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(backgroundColor: Colors.red, content: Text('Location deleted.')),
-        );
+      try {
+        await Supabase.instance.client.from('customer_addresses').delete().eq('id', addr['id']);
+        if (mounted) {
+          setState(() {}); // Immediate local state rebuild
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(backgroundColor: Colors.red, content: Text('Location deleted successfully.')),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to delete location: $e')),
+          );
+        }
       }
     }
   }
@@ -347,6 +353,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
           'area': selectedArea,
         }).eq('id', addr['id']);
         if (mounted) {
+          setState(() {});
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(backgroundColor: Color(0xFF10B981), content: Text('Location updated successfully.')),
           );
@@ -358,7 +365,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return WaterRippleScaffold(
       appBar: AppBar(title: Text(widget.isPicker ? 'Select delivery location' : 'Delivery locations')),
       body: Column(
         children: [
