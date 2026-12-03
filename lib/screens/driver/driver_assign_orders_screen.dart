@@ -2,14 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/app_colors.dart';
 
-/// "Assign Orders" (driver): the driver sees every pending, unassigned
-/// order grouped by area, ticks the ones they will take, and assigns them
-/// to themselves. Assigned orders become the driver's stops (status
-/// `assigned`), so they show up in Active Route. Delivering them still
-/// requires the camera proof in DeliveryDetailsScreen.
 class DriverAssignOrdersScreen extends StatefulWidget {
-  /// Called after a successful assignment so the caller can refresh its
-  /// stops controller / switch to the Active Route tab.
   final VoidCallback? onAssigned;
   const DriverAssignOrdersScreen({super.key, this.onAssigned});
 
@@ -23,7 +16,7 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
   bool _loading = true;
   bool _assigning = false;
   String? _error;
-  List<Map<String, dynamic>> _orders = [];
+  List<dynamic> _orders = [];
   Map<String, String> _names = {};
   final Set<dynamic> _selected = {};
 
@@ -34,6 +27,13 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
     super.initState();
     _load();
   }
+
+  String _gallonLabel(num qty) {
+    final formatted = qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toStringAsFixed(1);
+    return '$formatted ${qty == 1 ? 'Gallon' : 'Gallons'}';
+  }
+
+  Map<String, dynamic> _asMap(dynamic item) => Map<String, dynamic>.from(item as Map);
 
   Future<void> _load() async {
     setState(() {
@@ -49,22 +49,22 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
           .isFilter('driver_id', null)
           .order('requested_at');
 
-      // Customer names are a nicety; if RLS hides profiles, fall back to the address label.
       final names = <String, String>{};
       try {
         final profiles = await _db.from('profiles').select('id, full_name').eq('role', 'customer');
-        for (final p in List<Map<String, dynamic>>.from(profiles)) {
+        for (final item in profiles as List) {
+          final p = _asMap(item);
           final n = (p['full_name'] as String?)?.trim();
-          if (n != null && n.isNotEmpty) names[p['id'] as String] = n;
+          if (n != null && n.isNotEmpty) names[p['id'].toString()] = n;
         }
       } catch (_) {}
 
       if (!mounted) return;
-      final orders = List<Map<String, dynamic>>.from(raw);
+      final orders = List<dynamic>.from(raw as List);
       setState(() {
         _orders = orders;
         _names = names;
-        _selected.removeWhere((id) => !orders.any((o) => o['id'] == id));
+        _selected.removeWhere((id) => !orders.any((o) => _asMap(o)['id'] == id));
         _loading = false;
       });
     } catch (e) {
@@ -79,15 +79,19 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
   double _gallons(Map<String, dynamic> o) => ((o['gallons_requested'] as num?) ?? 0).toDouble();
 
   double get _selectedGallons =>
-      _orders.where((o) => _selected.contains(o['id'])).fold<double>(0, (s, o) => s + _gallons(o));
+      _orders.where((o) => _selected.contains(_asMap(o)['id'])).fold<double>(0, (s, o) => s + _gallons(_asMap(o)));
 
   String _areaOf(Map<String, dynamic> o) {
-    final a = (o['customer_addresses']?['area'] as String?)?.trim();
+    final addr = o['customer_addresses'];
+    final a = addr is Map ? (addr['area'] as String?)?.trim() : null;
     return (a == null || a.isEmpty) ? 'Unassigned area' : a;
   }
 
-  String _nameOf(Map<String, dynamic> o) =>
-      _names[o['customer_id']] ?? (o['customer_addresses']?['label'] as String?) ?? 'Customer';
+  String _nameOf(Map<String, dynamic> o) {
+    final addr = o['customer_addresses'];
+    final label = addr is Map ? addr['label'] as String? : null;
+    return _names[o['customer_id']?.toString()] ?? label ?? 'Customer';
+  }
 
   Future<void> _assign() async {
     final me = _db.auth.currentUser?.id;
@@ -99,8 +103,8 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
         builder: (c) => AlertDialog(
           title: const Text('Over the daily target'),
           content: Text(
-            'You selected ${_selectedGallons.toStringAsFixed(0)} gal, above the '
-                '${_dailyCapGallons.toStringAsFixed(0)}-gallon daily target. Assign anyway?',
+            'You selected ${_gallonLabel(_selectedGallons)}, above the '
+                '${_gallonLabel(_dailyCapGallons)} daily target. Assign anyway?',
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
@@ -114,8 +118,6 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
     final wanted = _selected.length;
     setState(() => _assigning = true);
     try {
-      // Re-check pending + unassigned in the UPDATE itself so two drivers
-      // can't claim the same order; the returned rows are the ones we won.
       final won = await _db
           .from('delivery_requests')
           .update({'driver_id': me, 'status': 'assigned'})
@@ -129,7 +131,7 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
       final missed = wanted - got;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(missed == 0
-            ? '$got order(s) assigned to you. Open Active Route to start.'
+            ? '$got ${got == 1 ? 'order' : 'orders'} assigned to you. Open Active Route to start.'
             : '$got assigned. $missed were already taken by someone else.'),
       ));
       _selected.clear();
@@ -145,8 +147,9 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final byArea = <String, List<Map<String, dynamic>>>{};
-    for (final o in _orders) {
+    final byArea = <String, List<dynamic>>{};
+    for (final item in _orders) {
+      final o = _asMap(item);
       byArea.putIfAbsent(_areaOf(o), () => []).add(o);
     }
     final areas = byArea.keys.toList()..sort();
@@ -179,19 +182,23 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF475569)),
                 ),
               ),
-              ...byArea[area]!.map((o) {
+              ...byArea[area]!.map((item) {
+                final o = _asMap(item);
+                final id = o['id'];
                 final g = _gallons(o);
                 final type = o['water_type'] == 'mineral' ? 'Mineral' : 'Purified';
                 final kind = o['order_type'] == 'exchange' ? 'Exchange' : 'Refill';
                 return Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: CheckboxListTile(
-                    value: _selected.contains(o['id']),
+                    value: _selected.contains(id),
                     onChanged: _assigning
                         ? null
-                        : (v) => setState(() => v == true ? _selected.add(o['id']) : _selected.remove(o['id'])),
-                    title: Text('${_nameOf(o)} - ${g.toStringAsFixed(0)} gal',
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                        : (v) => setState(() => v == true ? _selected.add(id) : _selected.remove(id)),
+                    title: Text(
+                      '${_nameOf(o)} - ${_gallonLabel(g)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
                     subtitle: Text('$type - $kind'),
                     controlAffinity: ListTileControlAffinity.leading,
                   ),
@@ -206,12 +213,15 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
           : SafeArea(
         child: Container(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-          decoration: const BoxDecoration(color: Colors.white, boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 8)]),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 8)],
+          ),
           child: Row(
             children: [
               Expanded(
                 child: Text(
-                  '${_selected.length} selected - ${_selectedGallons.toStringAsFixed(0)} / ${_dailyCapGallons.toStringAsFixed(0)} gal',
+                  '${_selected.length} selected - ${_gallonLabel(_selectedGallons)} / ${_gallonLabel(_dailyCapGallons)}',
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     color: _selectedGallons > _dailyCapGallons ? Colors.red : const Color(0xFF1E293B),
@@ -221,7 +231,11 @@ class _DriverAssignOrdersScreenState extends State<DriverAssignOrdersScreen> {
               FilledButton(
                 onPressed: (_selected.isEmpty || _assigning) ? null : _assign,
                 child: _assigning
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
                     : const Text('Assign to me'),
               ),
             ],

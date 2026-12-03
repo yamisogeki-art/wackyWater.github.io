@@ -46,6 +46,11 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
     super.dispose();
   }
 
+  String _gallonLabel(num qty) {
+    final formatted = qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toStringAsFixed(1);
+    return '$formatted ${qty == 1 ? 'Gallon' : 'Gallons'}';
+  }
+
   Future<void> _fetchDriverName() async {
     try {
       final user = Supabase.instance.client.auth.currentUser;
@@ -55,6 +60,7 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
             .select('full_name')
             .eq('id', user.id)
             .maybeSingle();
+        if (!mounted) return;
         if (profile != null && profile['full_name'] != null) {
           setState(() => _driverName = profile['full_name']);
         } else if (user.email != null) {
@@ -104,13 +110,12 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
   }
 
   void _startDelivery() async {
-    if (widget.stop.status == 'assigned') {
+    if (widget.stop.status.toLowerCase() == 'assigned') {
       await widget.controller.markInTransit(widget.stop.id);
     }
 
     if (!mounted) return;
 
-    // Delivery details -> Delivered -> camera proof -> sale form -> completed.
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
@@ -123,6 +128,7 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
   Widget build(BuildContext context) {
     final orderNum = 'DRV-${widget.stop.id}';
     final customerLabel = '${widget.stop.name}, ${widget.stop.addressLine}';
+    final statusText = widget.stop.status.toLowerCase() == 'in_transit' ? 'IN TRANSIT' : 'ASSIGNED';
 
     return Theme(
       data: AppTheme.driverTheme,
@@ -133,8 +139,8 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
           foregroundColor: Colors.white,
           elevation: 0,
           title: Text(
-            'Order #$orderNum',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+            'Order #$orderNum · ${_gallonLabel(widget.stop.gallons)}',
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
           ),
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(32),
@@ -142,17 +148,17 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
               width: double.infinity,
               color: const Color(0xFF1E3A8A),
               padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.sync, color: Colors.amber, size: 16),
-                  SizedBox(width: 8),
+                  const Icon(Icons.sync, color: Colors.amber, size: 16),
+                  const SizedBox(width: 8),
                   Text(
-                    'LOCATING REFILL STATION',
-                    style: TextStyle(
+                    'EN ROUTE TO CUSTOMER · STATUS: $statusText',
+                    style: const TextStyle(
                       color: Colors.white,
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
+                      letterSpacing: 0.6,
                     ),
                   ),
                 ],
@@ -163,14 +169,18 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
         body: SafeArea(
           child: Column(
             children: [
-              // Live Map View (Dark / High Contrast styling)
               Expanded(
                 child: Stack(
                   children: [
                     if (_loading)
                       const Center(child: CircularProgressIndicator(color: AppColors.primary))
                     else if (_error != null)
-                      Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, style: const TextStyle(color: Colors.white))))
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(_error!, style: const TextStyle(color: Colors.white)),
+                        ),
+                      )
                     else
                       FlutterMap(
                         mapController: _map,
@@ -233,8 +243,6 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
                           ),
                         ],
                       ),
-
-                    // Destination Banner Overlay
                     Positioned(
                       top: 12,
                       left: 12,
@@ -265,8 +273,6 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
                   ],
                 ),
               ),
-
-              // Bottom Driver Info Card & Action Button
               Container(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                 decoration: const BoxDecoration(
@@ -279,7 +285,6 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Driver Info Card
                     Row(
                       children: [
                         Container(
@@ -299,9 +304,9 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
                                 _driverName,
                                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
                               ),
-                              const Text(
-                                'L300 Water Delivery Truck',
-                                style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                              Text(
+                                '${_gallonLabel(widget.stop.gallons)} · ${widget.stop.waterType == 'mineral' ? 'Mineral Water' : 'Purified Water'}',
+                                style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
                               ),
                             ],
                           ),
@@ -309,19 +314,17 @@ class _DriverEnRouteScreenState extends State<DriverEnRouteScreen> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFDCFCE7),
+                            color: const Color(0xFFE0F2FE),
                             borderRadius: BorderRadius.circular(20),
                           ),
-                          child: const Text(
-                            'Active',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
+                          child: Text(
+                            statusText,
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 16),
-
-                    // Action Button: START DELIVERY
                     SizedBox(
                       width: double.infinity,
                       height: 52,

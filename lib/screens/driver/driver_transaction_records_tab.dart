@@ -113,6 +113,108 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
     }
   }
 
+  Future<void> _editRecord(Map<String, dynamic> tx) async {
+    final gallonsC = TextEditingController(text: (tx['gallons'] as num?)?.toString() ?? '1');
+    final nameC = TextEditingController(text: (tx['customer_name'] as String?) ?? '');
+
+    final edited = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Edit Transaction Record', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameC,
+              decoration: const InputDecoration(labelText: 'Customer Name', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: gallonsC,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Quantity (Gallons)', border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Save Edits', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (edited == true && mounted) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Confirm Changes'),
+          content: const Text('Are you sure you want to save changes to this record?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Confirm', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed == true) {
+        final gal = double.tryParse(gallonsC.text.trim()) ?? (tx['gallons'] as num).toDouble();
+        final unitPrice = (tx['price_per_gallon'] as num?)?.toDouble() ?? 20.0;
+        final newTotal = gal * (unitPrice + 5.0);
+
+        await Supabase.instance.client.from('customer_transactions').update({
+          'customer_name': nameC.text.trim(),
+          'gallons': gal,
+          'total_amount': newTotal,
+          'amount_paid': newTotal,
+        }).eq('id', tx['id']);
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(backgroundColor: Color(0xFF10B981), content: Text('Record updated successfully.')),
+          );
+        }
+      }
+    }
+    gallonsC.dispose();
+    nameC.dispose();
+  }
+
+  Future<void> _deleteRecord(Map<String, dynamic> tx) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Delete Sales Record?'),
+        content: const Text('Are you sure you want to delete this record? This action cannot be undone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      await Supabase.instance.client.from('customer_transactions').delete().eq('id', tx['id']);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(backgroundColor: Colors.red, content: Text('Record deleted.')),
+        );
+      }
+    }
+  }
+
   Widget _batchSummaryRow(String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3.0),
@@ -279,7 +381,7 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
 
                     // Ready-To-Submit Batch Action Button
                     WateryButton(
-                      label: _isSubmittingBatch ? 'SUBMITTING...' : 'SUBMIT TODAY\'S DAILY RECORD BATCH (${todayRecords.length})',
+                      label: _isSubmittingBatch ? 'SUBMITTING...' : 'Submit Record (${todayRecords.length})',
                       icon: Icons.send_rounded,
                       startColor: const Color(0xFF16A34A),
                       endColor: const Color(0xFF15803D),
@@ -335,10 +437,10 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
                             decoration: BoxDecoration(
                               color: Colors.white,
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                              border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
                               boxShadow: const [
                                 BoxShadow(
-                                  color: Color(0x05000000),
+                                  color: Color(0x0A000000),
                                   blurRadius: 6,
                                   offset: Offset(0, 2),
                                 ),
@@ -356,23 +458,24 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
                                           Expanded(
                                             child: Text(
                                               tx['customer_name'] ?? tx['customer_id']?.toString().substring(0, 8) ?? 'Customer',
-                                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF1E293B)),
+                                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Color(0xFF111827)),
                                               overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
                                           const SizedBox(width: 6),
                                           Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                             decoration: BoxDecoration(
                                               color: isAssigned ? const Color(0xFFE0F2FE) : const Color(0xFFFEF3C7),
                                               borderRadius: BorderRadius.circular(4),
+                                              border: Border.all(color: isAssigned ? const Color(0xFF0284C7) : const Color(0xFFD97706)),
                                             ),
                                             child: Text(
                                               isAssigned ? 'App Delivery' : 'Walk-In Record',
                                               style: TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.bold,
-                                                color: isAssigned ? const Color(0xFF0369A1) : const Color(0xFFB45309),
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: isAssigned ? const Color(0xFF0369A1) : const Color(0xFF92400E),
                                               ),
                                             ),
                                           ),
@@ -382,7 +485,7 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
                                     const SizedBox(width: 8),
                                     Text(
                                       '₱${total.toStringAsFixed(2)}',
-                                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: Color(0xFF0F172A)),
+                                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5, color: Color(0xFF111827)),
                                     ),
                                   ],
                                 ),
@@ -390,12 +493,12 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
 
                                 Row(
                                   children: [
-                                    const Icon(Icons.location_on_outlined, size: 14, color: Color(0xFF64748B)),
+                                    const Icon(Icons.location_on, size: 15, color: Color(0xFF0284C7)),
                                     const SizedBox(width: 4),
                                     Expanded(
                                       child: Text(
                                         tx['location'] ?? tx['address_line'] ?? tx['area'] ?? 'Tungawan, Zamboanga Sibugay',
-                                        style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
@@ -405,10 +508,10 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
 
                                 Text(
                                   'Quantity: ${gal % 1 == 0 ? gal.toInt() : gal.toStringAsFixed(1)} Gal (${tx['water_type'] == 'mineral' ? 'Mineral' : 'Purified Water'})',
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF111827)),
                                 ),
                                 const SizedBox(height: 10),
-                                const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                                const Divider(height: 1, color: Color(0xFFE2E8F0)),
                                 const SizedBox(height: 10),
 
                                 Row(
@@ -421,28 +524,43 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
                                           decoration: BoxDecoration(
                                             color: isPaid ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
                                             borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: isPaid ? const Color(0xFF16A34A) : const Color(0xFFD97706)),
                                           ),
                                           child: Text(
                                             isPaid ? 'Paid' : 'Credit',
                                             style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w800,
-                                              color: isPaid ? const Color(0xFF15803D) : const Color(0xFFB45309),
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w900,
+                                              color: isPaid ? const Color(0xFF14532D) : const Color(0xFF78350F),
                                             ),
                                           ),
                                         ),
                                         const SizedBox(width: 8),
                                         const Text(
                                           paymentMethod,
-                                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
                                         ),
                                       ],
                                     ),
-                                    Text(
-                                      '${formatLongDate(dateVal)} - ${formatTime12(dateVal)}',
-                                      style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                                    Row(
+                                      children: [
+                                        IconButton(
+                                          icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF0284C7)),
+                                          onPressed: () => _editRecord(tx),
+                                          tooltip: 'Edit record',
+                                        ),
+                                        IconButton(
+                                          icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                                          onPressed: () => _deleteRecord(tx),
+                                          tooltip: 'Delete record',
+                                        ),
+                                      ],
                                     ),
                                   ],
+                                ),
+                                Text(
+                                  '${formatLongDate(dateVal)} - ${formatTime12(dateVal)}',
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
                                 ),
                               ],
                             ),

@@ -38,6 +38,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     super.dispose();
   }
 
+  String _gallonLabel(num qty) {
+    final formatted = qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toStringAsFixed(1);
+    return '$formatted ${qty == 1 ? 'Gallon' : 'Gallons'}';
+  }
+
   Future<void> _toggleOnline(bool goOnline) async {
     setState(() => _isToggling = true);
 
@@ -154,9 +159,13 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   }
 
   Widget _summaryCard() {
+    final activeStops = _stops.stops
+        .where((s) => s.status.toLowerCase() != 'canceled' && s.status.toLowerCase() != 'cancelled')
+        .toList();
     final total = _stops.totalStops;
     final completed = _stops.completedToday;
-    final pending = _stops.stops.length;
+    final pending = activeStops.length;
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -197,7 +206,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   }
 
   Widget _deliveriesList() {
-    final stops = _stops.stops;
+    final stops = _stops.stops
+        .where((s) => s.status.toLowerCase() != 'canceled' && s.status.toLowerCase() != 'cancelled')
+        .toList();
     final now = DateTime.now();
     final dateStr = '${now.month}/${now.day}/${now.year}';
 
@@ -241,7 +252,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
             ),
             Text(
-              '${stops.length} Pending Stops',
+              '${stops.length} Pending ${stops.length == 1 ? 'Stop' : 'Stops'}',
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.primary),
             ),
           ],
@@ -295,15 +306,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
-                                color: stops[i].status == 'in_transit' ? const Color(0xFFE0F2FE) : const Color(0xFFFEF3C7),
+                                color: stops[i].status.toLowerCase() == 'in_transit'
+                                    ? const Color(0xFFE0F2FE)
+                                    : const Color(0xFFFEF3C7),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
-                                stops[i].status == 'in_transit' ? 'IN TRANSIT' : 'ASSIGNED',
+                                stops[i].status.toLowerCase() == 'in_transit' ? 'IN TRANSIT' : 'ASSIGNED',
                                 style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.bold,
-                                  color: stops[i].status == 'in_transit' ? const Color(0xFF0369A1) : const Color(0xFFB45309),
+                                  color: stops[i].status.toLowerCase() == 'in_transit'
+                                      ? const Color(0xFF0369A1)
+                                      : const Color(0xFFB45309),
                                 ),
                               ),
                             ),
@@ -314,7 +329,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              '${stops[i].gallons} Gal · ${stops[i].waterType == 'mineral' ? 'Mineral' : 'Purified'} (${stops[i].orderType == 'exchange' ? 'Exchange' : 'Refill'})',
+                              '${_gallonLabel(stops[i].gallons)} · ${stops[i].waterType == 'mineral' ? 'Mineral' : 'Purified'} (${stops[i].orderType == 'exchange' ? 'Exchange' : 'Refill'})',
                               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
                             ),
                             if (stops[i].distanceLabel.isNotEmpty)
@@ -357,6 +372,10 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Widget _homeDashboard() {
     if (_stops.loading) return const Center(child: CircularProgressIndicator());
 
+    final activeStops = _stops.stops
+        .where((s) => s.status.toLowerCase() != 'canceled' && s.status.toLowerCase() != 'cancelled')
+        .toList();
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       drawer: _drawer(),
@@ -368,16 +387,14 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             builder: (context, _) => IconButton(
               tooltip: 'Assigned Stops',
               icon: Badge(
-                isLabelVisible: _stops.stops.isNotEmpty,
-                label: Text('${_stops.stops.length}'),
+                isLabelVisible: activeStops.isNotEmpty,
+                label: Text('${activeStops.length}'),
                 child: const Icon(Icons.notifications_none),
               ),
               onPressed: () {
-                if (_stops.stops.isNotEmpty) {
-                  // Navigate to Active Route tab (index 1) to start/view assigned deliveries
+                if (activeStops.isNotEmpty) {
                   setState(() => _currentIndex = 1);
                 } else {
-                  // If no active stops, navigate to History tab (index 3) to view past deliveries
                   setState(() => _currentIndex = 3);
                 }
               },

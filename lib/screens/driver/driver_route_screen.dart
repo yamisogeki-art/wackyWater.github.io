@@ -13,11 +13,6 @@ import 'delivery_details_screen.dart';
 import 'emergency_report_sheet.dart';
 import 'driver_enroute_screen.dart';
 
-/// "Customer Location (Driver)": the driver's stops as numbered pins joined by
-/// a road route (OSRM), with a "Next Stop" card and Start Navigation.
-///
-/// Tap a pin to make it the selected stop; tap the card to open its
-/// delivery details.
 class DriverRouteScreen extends StatefulWidget {
   final DriverStopsController controller;
 
@@ -36,7 +31,6 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
   String _signature = '';
   int _selected = 0;
 
-  // Orders this driver delivered TODAY (shown as checkmark pins). Cleared every day.
   List<_DeliveredPin> _delivered = [];
   String _lastStopIds = '';
   Timer? _midnightTimer;
@@ -44,12 +38,16 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
 
   DriverStopsController get _c => widget.controller;
 
+  List<DeliveryStop> get _activeStops => _c.stops
+      .where((s) => s.status.toLowerCase() != 'canceled' && s.status.toLowerCase() != 'cancelled')
+      .toList();
+
   @override
   void initState() {
     super.initState();
     _c.addListener(_onControllerChanged);
     _signature = _signatureOf();
-    _lastStopIds = _c.stops.map((s) => s.id).join(',');
+    _lastStopIds = _activeStops.map((s) => s.id).join(',');
     _loadRoute();
     _loadDelivered();
     _scheduleMidnightReset();
@@ -68,11 +66,11 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
   String _signatureOf() {
     final p = _c.position;
     final pos = p == null ? '-' : '${p.latitude.toStringAsFixed(3)},${p.longitude.toStringAsFixed(3)}';
-    return '${_c.stops.map((s) => s.id).join(',')}|$pos';
+    return '${_activeStops.map((s) => s.id).join(',')}|$pos';
   }
 
   void _onControllerChanged() {
-    final ids = _c.stops.map((s) => s.id).join(',');
+    final ids = _activeStops.map((s) => s.id).join(',');
     if (ids != _lastStopIds) {
       _lastStopIds = ids;
       _loadDelivered();
@@ -82,17 +80,16 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
     _signature = sig;
     if (!mounted) return;
     setState(() {
-      if (_selected >= _c.stops.length) _selected = 0;
+      if (_selected >= _activeStops.length) _selected = 0;
     });
     _loadRoute();
   }
 
-  /// Driver position (if known) followed by every stop that has coordinates.
   List<LatLng> _waypoints() {
     final pts = <LatLng>[];
     final p = _c.position;
     if (p != null) pts.add(LatLng(p.latitude, p.longitude));
-    for (final s in _c.stops) {
+    for (final s in _activeStops) {
       final ll = s.latLng;
       if (ll != null) pts.add(ll);
     }
@@ -136,8 +133,6 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
     }
   }
 
-  // ---- Daily checkmarks: orders this driver delivered today ----
-
   DateTime _startOfToday() {
     final n = DateTime.now();
     return DateTime(n.year, n.month, n.day);
@@ -149,31 +144,31 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
     try {
       final rows = await Supabase.instance.client
           .from('delivery_requests')
-          .select('id, delivered_at, customer_addresses(label, latitude, longitude)')
-          .eq('driver_id', me) // only this driver's own deliveries
-          .eq('status', 'delivered')
+          .select('id, status, delivered_at, customer_addresses(label, latitude, longitude)')
+          .eq('driver_id', me)
+          .inFilter('status', ['delivered', 'Completed', 'completed'])
           .gte('delivered_at', _startOfToday().toUtc().toIso8601String())
           .order('delivered_at', ascending: false);
 
       final pins = <_DeliveredPin>[];
-      for (final r in List<Map<String, dynamic>>.from(rows)) {
+      for (final item in rows as List) {
+        final r = Map<String, dynamic>.from(item as Map);
         final a = r['customer_addresses'];
         final lat = (a is Map ? a['latitude'] : null) as num?;
         final lng = (a is Map ? a['longitude'] : null) as num?;
         if (lat == null || lng == null) continue;
         pins.add(_DeliveredPin(
           id: r['id'].toString(),
-          label: ((a as Map)['label'] as String?) ?? 'Delivered',
+          label: ((a as Map)['label'] as String?) ?? 'Completed',
           point: LatLng(lat.toDouble(), lng.toDouble()),
         ));
       }
       if (mounted) setState(() => _delivered = pins);
     } catch (e) {
-      debugPrint('Could not load delivered pins: $e');
+      debugPrint('Could not load completed pins: $e');
     }
   }
 
-  /// At midnight: clear yesterday's checkmarks and show the new day's assigned orders.
   void _scheduleMidnightReset() {
     _midnightTimer?.cancel();
     final now = DateTime.now();
@@ -192,9 +187,8 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
   }
 
   Future<void> _confirmDelivered(DeliveryStop stop) async {
-    if (stop.status == 'assigned') await _c.markInTransit(stop.id);
+    if (stop.status.toLowerCase() == 'assigned') await _c.markInTransit(stop.id);
     if (!mounted) return;
-    // Opens the camera right away; the order is only marked delivered after the photo.
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -211,7 +205,7 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
       );
       return;
     }
-    if (stop.status == 'assigned') await _c.markInTransit(stop.id);
+    if (stop.status.toLowerCase() == 'assigned') await _c.markInTransit(stop.id);
     if (!mounted) return;
     Navigator.push(
       context,
@@ -221,7 +215,7 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
 
   List<Marker> _markers() {
     final markers = <Marker>[];
-    final stops = _c.stops;
+    final stops = _activeStops;
     final deliveredIds = _delivered.map((d) => d.id).toSet();
     for (var i = 0; i < stops.length; i++) {
       final ll = stops[i].latLng;
@@ -253,7 +247,7 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
                 color: const Color(0xFF16A34A),
                 shape: BoxShape.circle,
                 border: Border.all(color: Colors.white, width: 3),
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 5)],
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 5)],
               ),
               child: const Icon(Icons.check, color: Colors.white, size: 24),
             ),
@@ -273,7 +267,7 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
               color: AppColors.primary,
               shape: BoxShape.circle,
               border: Border.all(color: Colors.white, width: 3),
-              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.25), blurRadius: 5)],
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 5)],
             ),
           ),
         ),
@@ -283,7 +277,7 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
   }
 
   Widget _nextStopCard() {
-    final stops = _c.stops;
+    final stops = _activeStops;
     if (stops.isEmpty) {
       return _cardShell(
         child: Padding(
@@ -291,7 +285,7 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
           child: Text(
             _delivered.isEmpty
                 ? 'No active stops on your route right now.'
-                : 'All assigned orders are delivered today (${_delivered.length}).',
+                : 'All assigned orders are completed today (${_delivered.length}).',
             textAlign: TextAlign.center,
           ),
         ),
@@ -388,7 +382,7 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 14, offset: const Offset(0, 4))],
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 14, offset: const Offset(0, 4))],
       ),
       child: child,
     );
@@ -409,6 +403,7 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
           animation: _c,
           builder: (context, _) {
             final line = _route?.points ?? _waypoints();
+            final toDeliverCount = _activeStops.where((s) => !_delivered.any((d) => d.id == s.id.toString())).length;
             return Stack(
               children: [
                 FlutterMap(
@@ -461,11 +456,10 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(12),
-                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 8)],
+                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 8)],
                     ),
                     child: Text(
-                      'To deliver: ${_c.stops.where((s) => !_delivered.any((d) => d.id == s.id.toString())).length}'
-                      '   Delivered today: ${_delivered.length}',
+                      'To deliver: $toDeliverCount   Completed today: ${_delivered.length}',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                   ),

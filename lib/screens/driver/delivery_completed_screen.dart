@@ -3,7 +3,6 @@ import '../../services/driver_delivery_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
-import 'transaction_record_screen.dart';
 
 class DeliveryCompletedScreen extends StatelessWidget {
   final String customerName;
@@ -27,8 +26,9 @@ class DeliveryCompletedScreen extends StatelessWidget {
 
   String get _itemsLabel {
     final qty = gallons % 1 == 0 ? gallons.toInt().toString() : gallons.toStringAsFixed(1);
+    final unit = gallons == 1 ? 'Gallon' : 'Gallons';
     final typeStr = waterType == 'mineral' ? 'Mineral Water' : 'Purified Water';
-    return '${qty}x 5-Gal $typeStr';
+    return '$qty $unit ($typeStr)';
   }
 
   @override
@@ -42,13 +42,10 @@ class DeliveryCompletedScreen extends StatelessWidget {
         body: SafeArea(
           child: Column(
             children: [
-              // Top Bright Green Header
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 20),
-                decoration: const BoxDecoration(
-                  color: Color(0xFF10B981),
-                ),
+                decoration: const BoxDecoration(color: Color(0xFF10B981)),
                 alignment: Alignment.center,
                 child: const Text(
                   'DELIVERY COMPLETE!',
@@ -60,15 +57,12 @@ class DeliveryCompletedScreen extends StatelessWidget {
                   ),
                 ),
               ),
-
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(24, 32, 24, 20),
                   child: Column(
                     children: [
                       const Spacer(),
-
-                      // Large checkmark badge
                       Container(
                         width: 120,
                         height: 120,
@@ -87,8 +81,6 @@ class DeliveryCompletedScreen extends StatelessWidget {
                         child: const Icon(Icons.check_rounded, size: 72, color: Color(0xFF10B981)),
                       ),
                       const SizedBox(height: 32),
-
-                      // Summary Details Card
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(20),
@@ -163,7 +155,7 @@ class DeliveryCompletedScreen extends StatelessWidget {
                                   const Icon(Icons.verified, size: 16, color: Color(0xFF16A34A)),
                                   const SizedBox(width: 6),
                                   Text(
-                                    'Status: DELIVERED (at $completionTimeStr)',
+                                    'Status: COMPLETED (at $completionTimeStr)',
                                     style: const TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w800,
@@ -176,28 +168,19 @@ class DeliveryCompletedScreen extends StatelessWidget {
                           ],
                         ),
                       ),
-
                       const Spacer(),
-
-                      // Action Button: CONFIRM TRANSACTION
                       SizedBox(
                         width: double.infinity,
                         height: 52,
                         child: ElevatedButton(
                           onPressed: () {
-                            Navigator.pushReplacement(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => TransactionRecordScreen(
-                                  stop: stop,
-                                  controller: controller,
-                                  customerName: customerName,
-                                  location: location,
-                                  initialGallons: gallons,
-                                  initialWaterType: waterType,
-                                ),
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                backgroundColor: Color(0xFF10B981),
+                                content: Text('Transaction confirmed in Delivery History & Ready to Submit batch.'),
                               ),
                             );
+                            Navigator.pop(context);
                           },
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.primary,
