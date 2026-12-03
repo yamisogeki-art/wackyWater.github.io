@@ -546,7 +546,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
           ...pendingOrders.map((order) {
             final custName = _nameFor(order['customer_id'] as String?);
             final gal = (order['gallons_requested'] as num?)?.toDouble() ?? 0.0;
-            final fee = 5.0;
+            const fee = 5.0;
             final totalAmt = gal * (20.0 + fee);
             final now = DateTime.now();
 

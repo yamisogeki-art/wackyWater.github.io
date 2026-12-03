@@ -277,7 +277,7 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
               ),
               const SizedBox(height: 6),
               DropdownButtonFormField<String>(
-                value: _selectedArea,
+                initialValue: _selectedArea,
                 isExpanded: true,
                 decoration: InputDecoration(
                   prefixIcon: const Icon(Icons.location_on_outlined, color: AppColors.primary),
@@ -337,7 +337,7 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                         ),
                         const SizedBox(height: 6),
                         DropdownButtonFormField<String>(
-                          value: _orderType,
+                          initialValue: _orderType,
                           isExpanded: true,
                           decoration: InputDecoration(
                             filled: true,
