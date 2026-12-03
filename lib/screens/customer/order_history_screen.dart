@@ -13,23 +13,27 @@ class OrderHistoryScreen extends StatefulWidget {
 }
 
 class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
-  late final Stream<List<Map<String, dynamic>>> _historyStream;
-  late final Stream<List<Map<String, dynamic>>> _transactionsStream;
+  late final Stream<List> _historyStream;
+  late final Stream<List> _transactionsStream;
 
   @override
   void initState() {
     super.initState();
     final userId = Supabase.instance.client.auth.currentUser?.id;
-    _historyStream = Supabase.instance.client
+    _historyStream = userId == null
+        ? Stream.value([])
+        : Supabase.instance.client
         .from('delivery_requests')
         .stream(primaryKey: ['id'])
-        .eq('customer_id', userId as Object)
+        .eq('customer_id', userId)
         .order('requested_at', ascending: false);
 
-    _transactionsStream = Supabase.instance.client
+    _transactionsStream = userId == null
+        ? Stream.value([])
+        : Supabase.instance.client
         .from('customer_transactions')
         .stream(primaryKey: ['id'])
-        .eq('customer_id', userId as Object);
+        .eq('customer_id', userId);
   }
 
   (String, Color, Color) _pill(String status) {
@@ -61,7 +65,10 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Are you sure you want to cancel order #${order['id']}?', style: const TextStyle(color: Color(0xFF334155), fontSize: 13.5)),
+              Text(
+                'Are you sure you want to cancel order #${order['id']}?',
+                style: const TextStyle(color: Color(0xFF334155), fontSize: 13.5),
+              ),
               const SizedBox(height: 14),
               TextField(
                 controller: reasonC,
@@ -81,7 +88,10 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
               child: const Text('Keep Order', style: TextStyle(color: Colors.black54)),
             ),
             ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.red,
+                foregroundColor: Colors.white,
+              ),
               onPressed: () {
                 final text = reasonC.text.trim();
                 if (text.isEmpty) {
@@ -107,7 +117,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
       }).eq('id', order['id']);
 
       if (mounted) {
-        setState(() {}); // force state rebuild to reflect cancelled status immediately
+        setState(() {});
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(backgroundColor: Colors.red, content: Text('Order has been cancelled.')),
         );
@@ -125,133 +135,168 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
   Widget build(BuildContext context) {
     return WaterRippleScaffold(
       appBar: AppBar(title: const Text('Order History')),
-      body: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: _historyStream,
-        builder: (context, orderSnapshot) {
-          return StreamBuilder<List<Map<String, dynamic>>>(
-            stream: _transactionsStream,
-            builder: (context, txSnapshot) {
-              if (orderSnapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator());
+      body: StreamBuilder<List>(
+      stream: _historyStream,
+      builder: (context, orderSnapshot) {
+        return StreamBuilder<List>(
+        stream: _transactionsStream,
+        builder: (context, txSnapshot) {
+          if (orderSnapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final history = orderSnapshot.data ?? [];
+          final transactions = txSnapshot.data ?? [];
+
+          final txByOrderId = {
+            for (final t in transactions)
+              if (t['delivery_request_id'] != null) t['delivery_request_id']: t,
+          };
+
+          if (history.isEmpty) {
+            return const Center(child: Text('No order history found.'));
+          }
+
+          return ListView.separated(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            itemCount: history.length,
+            separatorBuilder: (context, index) => const Divider(height: 1, color: AppColors.border),
+            itemBuilder: (context, index) {
+              final order = history[index];
+              final date = DateTime.parse(order['requested_at'].toString()).toLocal();
+              final status = order['status'].toString();
+              final gallons = (order['gallons_requested'] as num?) ?? 0;
+              final tx = txByOrderId[order['id']];
+              final isPending = status == 'pending';
+              final notes = (order['notes'] as String?) ?? '';
+
+              final double price;
+              final bool isEstimate;
+              if (tx != null) {
+                price = (tx['total_amount'] as num?)?.toDouble() ??
+                    ((tx['gallons'] as num).toDouble() *
+                        (tx['price_per_gallon'] as num).toDouble());
+                isEstimate = false;
+              } else if (order['total_amount'] != null) {
+                price = (order['total_amount'] as num).toDouble();
+                isEstimate = false;
+              } else {
+                const double baseDeliveryFee = 20.0;
+                const double defaultPerGallonRangeFee = 5.0;
+                final gallonCount = gallons.toInt();
+                final waterType = (order['water_type'] as String?) ?? 'purified';
+                final subtotal = gallons.toDouble() * pricePerGallonFor(waterType);
+                final storedDeliveryFee = (order['delivery_fee'] as num?)?.toDouble();
+                final deliveryFee = storedDeliveryFee ??
+                    (gallonCount > 0
+                        ? baseDeliveryFee + (gallonCount * defaultPerGallonRangeFee)
+                        : 0.0);
+
+                price = subtotal + deliveryFee;
+                isEstimate = storedDeliveryFee == null;
               }
-              final history = orderSnapshot.data ?? [];
-              final transactions = txSnapshot.data ?? [];
+              final (pillLabel, pillFg, pillBg) = _pill(status);
 
-              final txByOrderId = {
-                for (final t in transactions)
-                  if (t['delivery_request_id'] != null) t['delivery_request_id']: t,
-              };
-
-              if (history.isEmpty) {
-                return const Center(child: Text('No order history found.'));
-              }
-
-              return ListView.separated(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                itemCount: history.length,
-                separatorBuilder: (context, index) => const Divider(height: 1, color: AppColors.border),
-                itemBuilder: (context, index) {
-                  final order = history[index];
-                  final date = DateTime.parse(order['requested_at']).toLocal();
-                  final status = order['status'].toString();
-                  final gallons = (order['gallons_requested'] as num?) ?? 0;
-                  final tx = txByOrderId[order['id']];
-                  final isPending = status == 'pending';
-                  final notes = (order['notes'] as String?) ?? '';
-
-                  final double price;
-                  final bool isEstimate;
-                  if (tx != null) {
-                    price = (tx['total_amount'] as num?)?.toDouble() ??
-                        (tx['gallons'] as num).toDouble() * (tx['price_per_gallon'] as num).toDouble();
-                    isEstimate = false;
-                  } else {
-                    price = gallons.toDouble() * pricePerGallonFor(order['water_type'] as String?);
-                    isEstimate = true;
-                  }
-                  final (pillLabel, pillFg, pillBg) = _pill(status);
-
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        Row(
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: AppColors.primaryLight,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.water_drop, color: Color(0xFF3B9BF0)),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                formatLongDate(date),
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '$gallons ${gallons == 1 ? 'gallon' : 'gallons'}',
+                                style: const TextStyle(color: AppColors.textMuted, fontSize: 13),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(color: AppColors.primaryLight, borderRadius: BorderRadius.circular(10)),
-                              child: const Icon(Icons.water_drop, color: Color(0xFF3B9BF0)),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(formatLongDate(date), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '$gallons ${gallons == 1 ? 'gallon' : 'gallons'}',
-                                    style: const TextStyle(color: AppColors.textMuted, fontSize: 13),
-                                  ),
-                                ],
+                            Text(
+                              '${isEstimate ? 'est. ' : ''}₱${price.toStringAsFixed(2)}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: isEstimate ? 14 : 15,
                               ),
                             ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  '${isEstimate ? 'est. ' : ''}₱${price.toStringAsFixed(2)}',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: isEstimate ? 14 : 15,
-                                  ),
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: pillBg,
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                pillLabel,
+                                style: TextStyle(
+                                  color: pillFg,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
                                 ),
-                                const SizedBox(height: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                                  decoration: BoxDecoration(color: pillBg, borderRadius: BorderRadius.circular(20)),
-                                  child: Text(
-                                    pillLabel,
-                                    style: TextStyle(color: pillFg, fontSize: 11.5, fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
                           ],
                         ),
-                        if (notes.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            notes,
-                            style: const TextStyle(fontSize: 12, color: Colors.red, fontStyle: FontStyle.italic),
-                          ),
-                        ],
-                        if (isPending) ...[
-                          const SizedBox(height: 8),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.red,
-                                side: const BorderSide(color: Colors.red),
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                              ),
-                              onPressed: () => _cancelOrderWithReason(order),
-                              icon: const Icon(Icons.cancel_outlined, size: 16),
-                              label: const Text('Cancel Order', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
-                  );
-                },
+                    if (notes.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        notes,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.red,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    ],
+                    if (isPending) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.red,
+                            side: const BorderSide(color: Colors.red),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          ),
+                          onPressed: () => _cancelOrderWithReason(order),
+                          icon: const Icon(Icons.cancel_outlined, size: 16),
+                          label: const Text(
+                            'Cancel Order',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               );
             },
           );
         },
+        );
+      },
       ),
     );
   }

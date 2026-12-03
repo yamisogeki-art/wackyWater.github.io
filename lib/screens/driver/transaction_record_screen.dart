@@ -106,10 +106,25 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
     super.dispose();
   }
 
+  double _deliveryFeeForArea(String area) {
+    final lower = area.toLowerCase();
+    if (lower.contains('ipil')) {
+      return 15.0; // 18.71 - 31.0 km tier
+    }
+    if (lower.contains('rt lim') || lower.contains('barangay')) {
+      return 10.0; // 3.51 - 18.7 km tier
+    }
+    return 5.0; // Tungawan Town Center / Libertad (0 - 3.5 km) tier
+  }
+
   double get _pricePerGallon => pricePerGallonFor(_waterType);
   double get _feeForThisSale =>
-      _deliveryFee > 0 ? _deliveryFee : deliveryFeeForArea(_selectedArea);
-  double get _totalPrice => _quantity * (_pricePerGallon + _feeForThisSale);
+      _deliveryFee > 0 ? _deliveryFee : _deliveryFeeForArea(_selectedArea);
+  double get _totalPrice {
+    final waterSubtotal = _quantity * _pricePerGallon;
+    final deliveryCharge = _quantity > 0 ? 20.0 + (_quantity * _feeForThisSale) : 0.0;
+    return waterSubtotal + deliveryCharge;
+  }
 
   String get _paymentCode => 'cod';
 
@@ -448,6 +463,17 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                         Text(
                           '₱${_feeForThisSale.toStringAsFixed(2)}',
                           style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    const Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('Base Delivery Fee:', style: TextStyle(fontSize: 13, color: Color(0xFF1E40AF))),
+                        Text(
+                          '₱20.00',
+                          style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
                         ),
                       ],
                     ),

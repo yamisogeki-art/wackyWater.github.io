@@ -8,6 +8,8 @@ class _TouchRipple {
   _TouchRipple(this.center, this.createdAt);
 }
 
+/// Universal Scaffold wrapper providing the official Wacky Water splash background,
+/// animated bottom wave curves, and interactive touch water ripples across every screen.
 class WaterRippleScaffold extends StatefulWidget {
   final PreferredSizeWidget? appBar;
   final Widget? drawer;
@@ -58,6 +60,7 @@ class _WaterRippleScaffoldState extends State<WaterRippleScaffold>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: widget.appBar,
       drawer: widget.drawer,
       bottomNavigationBar: widget.bottomNavigationBar,
@@ -73,6 +76,30 @@ class _WaterRippleScaffoldState extends State<WaterRippleScaffold>
         },
         child: Stack(
           children: [
+            // 1. Official Wacky Water background splash image
+            Positioned.fill(
+              child: Image.asset(
+                'assets/water-bg.jpg',
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) {
+                  return Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0xFFE0F2FE),
+                          Color(0xFFBAE6FD),
+                          Color(0xFF90E0EF),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+
+            // 2. Animated wave curves and touch water ripples overlay
             Positioned.fill(
               child: IgnorePointer(
                 child: AnimatedBuilder(
@@ -89,6 +116,8 @@ class _WaterRippleScaffoldState extends State<WaterRippleScaffold>
                 ),
               ),
             ),
+
+            // 3. Screen content
             widget.body,
           ],
         ),
@@ -110,20 +139,7 @@ class _WaterSurfacePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 1. Aquatic background gradient matching Wacky Water theme
-    final bgPaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          Color(0xFFE0F2FE),
-          Color(0xFFBAE6FD),
-          Color(0xFF90E0EF),
-        ],
-      ).createShader(Offset.zero & size);
-    canvas.drawRect(Offset.zero & size, bgPaint);
-
-    // 2. Smooth water wave curves at bottom
+    // 1. Smooth water wave curves at bottom
     final wavePath1 = Path()..moveTo(0, size.height);
     final baseHeight1 = size.height * 0.90;
     for (double x = 0; x <= size.width; x += 4) {
@@ -137,7 +153,7 @@ class _WaterSurfacePainter extends CustomPainter {
       ..close();
 
     final wavePaint1 = Paint()
-      ..color = const Color(0xFF0284C7).withValues(alpha: 0.35)
+      ..color = const Color(0xFF0284C7).withValues(alpha: 0.25)
       ..style = PaintingStyle.fill;
     canvas.drawPath(wavePath1, wavePaint1);
 
@@ -154,11 +170,11 @@ class _WaterSurfacePainter extends CustomPainter {
       ..close();
 
     final wavePaint2 = Paint()
-      ..color = const Color(0xFF026AA7).withValues(alpha: 0.55)
+      ..color = const Color(0xFF026AA7).withValues(alpha: 0.35)
       ..style = PaintingStyle.fill;
     canvas.drawPath(wavePath2, wavePaint2);
 
-    // 3. Concentric water ripples where the user touched
+    // 2. Concentric water ripples where the user touched
     final now = DateTime.now();
     for (final ripple in ripples) {
       final elapsedMs = now.difference(ripple.createdAt).inMilliseconds;
