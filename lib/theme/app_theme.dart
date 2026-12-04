@@ -4,6 +4,7 @@ import 'app_colors.dart';
 
 class AppTheme {
   static ThemeData get customerTheme => _themeFor(AppColors.customerAccent);
+  static ThemeData get lightTheme => customerTheme;
   static ThemeData get driverTheme =>
       _themeFor(AppColors.driverAccent, lightAppBar: true);
   static ThemeData get adminTheme => _themeFor(AppColors.adminAccent);

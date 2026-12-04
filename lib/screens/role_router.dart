@@ -77,7 +77,7 @@ class _RoleRouterState extends State<RoleRouter> {
           case 'driver':
             return Theme(data: AppTheme.driverTheme, child: const DriverHomeScreen());
           case 'customer':
-            return Theme(data: AppTheme.lightTheme, child: const CustomerHomeScreen());
+            return Theme(data: AppTheme.customerTheme, child: const CustomerHomeScreen());
           case 'admin':
             return Theme(data: AppTheme.adminTheme, child: const AdminHomeScreen());
           default:

@@ -8,6 +8,13 @@ class AppColors {
   static const Color paleSurface = Color(0xFFF4FAFF); // Crisp water-tinted background
   static const Color surface = Colors.white;
 
+  // Compatibility aliases for legacy screen references
+  static const Color primary = deepOcean;
+  static const Color primaryLight = lightAqua;
+  static const Color textDark = inkDark;
+  static const Color textMuted = slateMuted;
+  static const Color panelGray = Color(0xFFF1F5F9);
+
   // High-Contrast Typography & Borders
   static const Color inkDark = Color(0xFF0F172A);
   static const Color slateMuted = Color(0xFF475569);

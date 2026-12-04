@@ -1,29 +1,14 @@
 import 'package:flutter/material.dart';
+import 'app_colors.dart';
+import 'app_theme.dart';
 
 class WaterTheme {
-  static const Color deepOcean = Color(0xFF026AA7);
-  static const Color aquaBlue = Color(0xFF0EA5E9);
-  static const Color lightAqua = Color(0xFFE0F2FE);
-  static const Color paleSurface = Color(0xFFF4FAFF);
-  static const Color inkDark = Color(0xFF0F172A); // High-contrast readable text
-  static const Color slateMuted = Color(0xFF334155);
+  static const Color deepOcean = AppColors.deepOcean;
+  static const Color aquaBlue = AppColors.aquaBlue;
+  static const Color lightAqua = AppColors.lightAqua;
+  static const Color paleSurface = AppColors.paleSurface;
+  static const Color inkDark = AppColors.inkDark;
+  static const Color slateMuted = AppColors.slateMuted;
 
-  static ThemeData get theme => ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: paleSurface,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: aquaBlue,
-          primary: deepOcean,
-          secondary: aquaBlue,
-          surface: Colors.white,
-        ),
-        textTheme: const TextTheme(
-          bodyMedium: TextStyle(color: inkDark),
-          bodyLarge: TextStyle(color: inkDark),
-          titleMedium: TextStyle(
-            color: inkDark,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
+  static ThemeData get theme => AppTheme.customerTheme;
 }
