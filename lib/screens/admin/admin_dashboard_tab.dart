@@ -45,7 +45,7 @@ class _Pair {
 
 class _DashboardData {
   final ForecastResult forecast;
-  final List<Map<String, dynamic>> openOrders;
+  final List openOrders;
   final int driverCount;
   final int onlineDrivers;
   _DashboardData(this.forecast, this.openOrders, this.driverCount, this.onlineDrivers);
@@ -130,7 +130,6 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   late Future<_DashboardData> _future;
   bool _autoTried = false;
   bool _refreshing = false;
-  String? _serverNote;
 
   @override
   void initState() {
@@ -142,9 +141,9 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   Future<_DashboardData> _load() async {
     final f = await _service.load(historyDays: 45);
 
-    List<Map<String, dynamic>> open = [];
+    List open = [];
     try {
-      open = List<Map<String, dynamic>>.from(await _db
+      open = List.from(await _db
           .from('delivery_requests')
           .select('customer_id, gallons_requested')
           .inFilter('status', ['pending', 'assigned', 'in_transit']));
@@ -157,7 +156,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
       drivers = (d as List).length;
       final cutoff = DateTime.now().toUtc().subtract(const Duration(minutes: 5));
       final locs = await _db.from('driver_locations').select('driver_id, updated_at');
-      online = List<Map<String, dynamic>>.from(locs).where((r) {
+      online = List.from(locs).where((r) {
         final t = DateTime.tryParse('${r['updated_at']}');
         return t != null && t.isAfter(cutoff);
       }).length;
@@ -177,12 +176,16 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   Future<void> _runForecast({bool silent = false}) async {
     if (mounted) setState(() => _refreshing = true);
     try {
-      await _service.triggerServerForecast();
-      _serverNote = null;
-    } catch (e) {
-      _serverNote = e.toString().replaceFirst('Exception: ', '').split('\n').first;
+      await _service.triggerServerForecast(historyDays: 45);
       if (!silent && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_serverNote!)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Forecast updated.')),
+        );
+      }
+    } catch (e) {
+      final note = e.toString().replaceFirst('Exception: ', '').split('\n').first;
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(note)));
       }
     }
     if (mounted) {
@@ -211,92 +214,99 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
 
     final saved = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Configure Delivery Fee Tiers', style: TextStyle(fontWeight: FontWeight.bold)),
+          title: const Text('Delivery Fee per Gallon', style: TextStyle(fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Update the delivery fee rates applied based on distance meter range from Libertad station:',
-                  style: TextStyle(fontSize: 12.5, color: Color(0xFF334155)),
-                ),
-                const SizedBox(height: 14),
                 TextField(
                   controller: baseC,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                    prefixText: '₱ ',
-                    labelText: 'Base / Local Tier (≤ 10 km)',
+                    labelText: 'Standard / Base Tier (₱)',
                     border: OutlineInputBorder(),
+                    isDense: true,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 TextField(
                   controller: rtLimC,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                    prefixText: '₱ ',
-                    labelText: 'RT Lim Range Tier (10 - 30 km)',
+                    labelText: 'RT Lim Tier (₱)',
                     border: OutlineInputBorder(),
+                    isDense: true,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 TextField(
                   controller: ipilC,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                    prefixText: '₱ ',
-                    labelText: 'Ipil Range Tier (> 30 km)',
+                    labelText: 'Ipil Tier (₱)',
                     border: OutlineInputBorder(),
+                    isDense: true,
                   ),
                 ),
                 if (error != null) ...[
-                  const SizedBox(height: 8),
-                  Text(error!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                  const SizedBox(height: 10),
+                  Text(error!, style: TextStyle(color: Colors.red.shade700, fontSize: 12)),
                 ],
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Cancel', style: TextStyle(color: _muted)),
             ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
-              onPressed: () async {
+            FilledButton(
+              onPressed: () {
                 final b = double.tryParse(baseC.text.trim());
                 final r = double.tryParse(rtLimC.text.trim());
                 final i = double.tryParse(ipilC.text.trim());
                 if (b == null || r == null || i == null || b < 0 || r < 0 || i < 0) {
-                  setDialogState(() => error = 'Please enter valid positive rate amounts.');
+                  setDialogState(() => error = 'Enter valid non-negative amounts.');
                   return;
                 }
-                await DeliveryFeeService.saveRates(base: b, rtLim: r, ipil: i);
-                if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+                Navigator.pop(dialogCtx, true);
               },
-              child: const Text('Save Rates', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Text('Save'),
             ),
           ],
         ),
       ),
     );
 
+    final baseVal = double.tryParse(baseC.text.trim());
+    final rtLimVal = double.tryParse(rtLimC.text.trim());
+    final ipilVal = double.tryParse(ipilC.text.trim());
     baseC.dispose();
     rtLimC.dispose();
     ipilC.dispose();
 
-    if (saved == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFF10B981),
-          content: Text('Delivery fee structure updated successfully.'),
-        ),
-      );
+    if (saved == true && mounted && baseVal != null && rtLimVal != null && ipilVal != null) {
+      try {
+        await DeliveryFeeService.saveRates(
+          base: baseVal,
+          rtLim: rtLimVal,
+          ipil: ipilVal,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Delivery fees updated.')),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not save fees: $e')),
+          );
+        }
+      }
     }
   }
 
@@ -370,13 +380,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
               return const Center(child: CircularProgressIndicator());
             }
             if (snap.hasError) {
-              // Only show generic error if it's not a forecast 404 - the forecast screen
-              // handles its own error banners separately
               final errorMsg = '${snap.error}'.replaceFirst('Exception: ', '');
-              if (errorMsg.contains('forecast') || errorMsg.contains('404')) {
-                // Let the forecast screen handle its own error display
-                return const SizedBox.shrink();
-              }
               return ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(24),
@@ -461,11 +465,11 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
               footer: change == null
                   ? const Text('Not available yet', style: TextStyle(fontSize: 11.5, color: _muted))
                   : Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                      _Pill('${change >= 0 ? '▲' : '▼'} ${change.abs().toStringAsFixed(1)}%',
-                          change >= 0 ? _green : Colors.red.shade700,
-                          change >= 0 ? const Color(0xFFE8F6EC) : const Color(0xFFFDECEC)),
-                      Text(refLabel, style: const TextStyle(fontSize: 11.5, color: _muted)),
-                    ]),
+                _Pill('${change >= 0 ? '▲' : '▼'} ${change.abs().toStringAsFixed(1)}%',
+                    change >= 0 ? _green : Colors.red.shade700,
+                    change >= 0 ? const Color(0xFFE8F6EC) : const Color(0xFFFDECEC)),
+                Text(refLabel, style: const TextStyle(fontSize: 11.5, color: _muted)),
+              ]),
             ),
           ),
         ]),
@@ -540,17 +544,17 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
       final interval = math.max(1.0, ((maxY - minY) / 5).ceilToDouble());
 
       LineChartBarData line(List<FlSpot> spots, Color c, {bool dashed = false}) => LineChartBarData(
-            spots: spots,
-            isCurved: false,
-            color: c,
-            barWidth: 2,
-            dashArray: dashed ? [6, 4] : null,
-            dotData: FlDotData(
-              show: true,
-              getDotPainter: (s, p, b, i) =>
-                  FlDotCirclePainter(radius: 3.5, color: Colors.white, strokeWidth: 2, strokeColor: c),
-            ),
-          );
+        spots: spots,
+        isCurved: false,
+        color: c,
+        barWidth: 2,
+        dashArray: dashed ? [6, 4] : null,
+        dotData: FlDotData(
+          show: true,
+          getDotPainter: (s, p, b, i) =>
+              FlDotCirclePainter(radius: 3.5, color: Colors.white, strokeWidth: 2, strokeColor: c),
+        ),
+      );
 
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -628,15 +632,15 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
     final trips = d.openGallons <= 0 ? 0 : (d.openGallons / kTripCapacityGallons).ceil();
 
     Widget row(IconData icon, String label, String value, {bool last = false}) => Container(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-          decoration: BoxDecoration(border: last ? null : const Border(bottom: BorderSide(color: _line))),
-          child: Row(children: [
-            Icon(icon, size: 20, color: _navy),
-            const SizedBox(width: 12),
-            Expanded(child: Text(label, style: const TextStyle(fontSize: 13, color: _ink))),
-            Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _ink)),
-          ]),
-        );
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+      decoration: BoxDecoration(border: last ? null : const Border(bottom: BorderSide(color: _line))),
+      child: Row(children: [
+        Icon(icon, size: 20, color: _navy),
+        const SizedBox(width: 12),
+        Expanded(child: Text(label, style: const TextStyle(fontSize: 13, color: _ink))),
+        Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _ink)),
+      ]),
+    );
 
     return _Card(
       title: 'DAILY DELIVERY OPERATION PLAN',
@@ -676,13 +680,13 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
     }
 
     Widget row(String label, String value, {bool last = false}) => Container(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-          decoration: BoxDecoration(border: last ? null : const Border(bottom: BorderSide(color: _line))),
-          child: Row(children: [
-            Expanded(child: Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-            Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-          ]),
-        );
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+      decoration: BoxDecoration(border: last ? null : const Border(bottom: BorderSide(color: _line))),
+      child: Row(children: [
+        Expanded(child: Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+        Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+      ]),
+    );
 
     return _Card(
       title: 'FORECAST ACCURACY (RECENT DAYS)',
@@ -856,10 +860,10 @@ class _Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
-        child: Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: fg)),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+    child: Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: fg)),
+  );
 }
 
 class _LegendDot extends StatelessWidget {
@@ -870,17 +874,17 @@ class _LegendDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 14, height: 2, color: color),
-        if (dashed) ...[const SizedBox(width: 2), Container(width: 4, height: 2, color: color)],
-        const SizedBox(width: 4),
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: color, width: 2), color: Colors.white),
-        ),
-        const SizedBox(width: 6),
-        Text(label, style: const TextStyle(fontSize: 11, color: _muted)),
-      ]);
+    Container(width: 14, height: 2, color: color),
+    if (dashed) ...[const SizedBox(width: 2), Container(width: 4, height: 2, color: color)],
+    const SizedBox(width: 4),
+    Container(
+      width: 8,
+      height: 8,
+      decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: color, width: 2), color: Colors.white),
+    ),
+    const SizedBox(width: 6),
+    Text(label, style: const TextStyle(fontSize: 11, color: _muted)),
+  ]);
 }
 
 class _HistoryTable extends StatelessWidget {
@@ -890,31 +894,44 @@ class _HistoryTable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const head = TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: _ink);
-    const cell = TextStyle(fontSize: 11.5, color: _ink);
-    Widget c(String t, TextStyle s, {TextAlign a = TextAlign.center}) =>
-        Padding(padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4), child: Text(t, style: s, textAlign: a));
+    const cell = TextStyle(fontSize: 12, color: _ink);
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: _line), borderRadius: BorderRadius.circular(8)),
-      clipBehavior: Clip.antiAlias,
-      child: Table(
-        columnWidths: const {0: FlexColumnWidth(2.1), 1: FlexColumnWidth(1.4), 2: FlexColumnWidth(1.5), 3: FlexColumnWidth(1.1), 4: FlexColumnWidth(1.3)},
-        border: const TableBorder(horizontalInside: BorderSide(color: _line)),
-        children: [
-          TableRow(
-            decoration: const BoxDecoration(color: Color(0xFFF1F5F9)),
-            children: [c('Date', head), c('Actual', head), c('Predicted', head), c('Error', head), c('APE (%)', head)],
-          ),
-          for (final r in rows)
-            TableRow(children: [
-              c(_mdy(r.date), cell),
-              c(_num(r.actual), cell),
-              c(_num(r.predicted), cell),
-              c(r.error.toStringAsFixed(0), cell),
-              c(r.ape == null ? '-' : '${r.ape!.toStringAsFixed(2)}%', cell),
-            ]),
-        ],
+    return Table(
+      columnWidths: const {
+        0: FlexColumnWidth(1.3),
+        1: FlexColumnWidth(1),
+        2: FlexColumnWidth(1),
+        3: FlexColumnWidth(1),
+      },
+      border: const TableBorder(
+        horizontalInside: BorderSide(color: _line, width: 1),
       ),
+      children: [
+        const TableRow(
+          decoration: BoxDecoration(color: _pageBg),
+          children: [
+            Padding(padding: EdgeInsets.symmetric(vertical: 8, horizontal: 6), child: Text('DATE', style: head)),
+            Padding(padding: EdgeInsets.symmetric(vertical: 8, horizontal: 6), child: Text('ACTUAL', style: head)),
+            Padding(padding: EdgeInsets.symmetric(vertical: 8, horizontal: 6), child: Text('FORECAST', style: head)),
+            Padding(padding: EdgeInsets.symmetric(vertical: 8, horizontal: 6), child: Text('APE', style: head)),
+          ],
+        ),
+        for (final r in rows)
+          TableRow(
+            children: [
+              Padding(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6), child: Text(_mdy(r.date), style: cell)),
+              Padding(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6), child: Text(_num(r.actual), style: cell)),
+              Padding(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6), child: Text(_num(r.predicted), style: cell)),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                child: Text(
+                  r.ape == null ? '—' : '${r.ape!.toStringAsFixed(1)}%',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _muted),
+                ),
+              ),
+            ],
+          ),
+      ],
     );
   }
 }

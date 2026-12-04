@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/kyc_service.dart';
 import '../../utils/validators.dart';
@@ -19,6 +18,15 @@ class RegisterScreen extends StatefulWidget {
 
 class _RegisterScreenState extends State<RegisterScreen> {
   static const _primary = Color(0xFF0284C7);
+  static const _idTypes = [
+    'Philippine National ID (PhilSys)',
+    "Driver's License",
+    'Passport',
+    'UMID',
+    'Postal ID',
+    "Voter's ID",
+    'PRC ID',
+  ];
 
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
@@ -28,7 +36,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _codeController = TextEditingController();
   final _picker = ImagePicker();
 
-  // 0 = account info, 1 = email OTP verification, 2 = government ID verification
+  // 0 = account info, 1 = email OTP, 2 = ID + selfies
   int _step = 0;
 
   int _cooldown = 0;
@@ -38,10 +46,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _obscureConfirmPassword = true;
   String? _errorMessage;
 
-  // Step 2: Government ID state
-  File? _idPhotoFile;
-  String? _extractedIdName;
-  bool _faceDetected = false;
+  String? _emailToken; // proof the email was verified (sent to register-customer)
+
+  String _idType = _idTypes.first;
+  File? _idPhoto;
+  File? _selfie;
+  File? _smile;
 
   @override
   void initState() {
@@ -63,14 +73,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-  // Password Strength Helpers
+  // Password strength
   bool get _hasMinLength => _passwordController.text.length >= 8;
   bool get _hasUppercase => _passwordController.text.contains(RegExp(r'[A-Z]'));
   bool get _hasLowercase => _passwordController.text.contains(RegExp(r'[a-z]'));
   bool get _hasNumber => _passwordController.text.contains(RegExp(r'[0-9]'));
   bool get _hasSpecialChar =>
       _passwordController.text.contains(RegExp(r'[!@#$%^&*(),.?":{}|<>]'));
-
   bool get _isPasswordStrong =>
       _hasMinLength &&
           _hasUppercase &&
@@ -95,25 +104,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
     });
   }
 
-  // Step 0 -> Step 1: Validate account info & request 6-digit OTP
+  // Step 0 -> 1: validate account info and send the signup OTP
   Future<void> _nextFromAccount() async {
     if (!_formKey.currentState!.validate()) return;
     if (!_isPasswordStrong) {
-      setState(() {
-        _errorMessage =
-        'Please meet all strong password requirements before continuing.';
-      });
+      setState(() => _errorMessage =
+      'Please meet all strong password requirements before continuing.');
       return;
     }
-
-    final email = _emailController.text.trim().toLowerCase();
 
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
-    final result = await KycService.sendEmailOtp(email);
+    final result = await KycService.sendEmailOtp(
+      _emailController.text.trim().toLowerCase(),
+      purpose: 'signup',
+    );
     if (!mounted) return;
     setState(() => _isLoading = false);
 
@@ -134,8 +142,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _errorMessage = null;
     });
 
-    final result =
-    await KycService.sendEmailOtp(_emailController.text.trim().toLowerCase());
+    final result = await KycService.sendEmailOtp(
+      _emailController.text.trim().toLowerCase(),
+      purpose: 'signup',
+    );
     if (!mounted) return;
     setState(() => _isLoading = false);
 
@@ -152,7 +162,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  // Step 1 -> Step 2: Verify OTP code, then proceed to Government ID photo
+  // Step 1 -> 2: verify the OTP and keep the token
   Future<void> _verifyOtpCode() async {
     final code = _codeController.text.trim();
     if (code.length != 6) {
@@ -165,10 +175,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _errorMessage = null;
     });
 
-    final email = _emailController.text.trim().toLowerCase();
-    final result = await KycService.verifyEmailOtp(email, code);
+    final result = await KycService.verifyEmailOtp(
+      _emailController.text.trim().toLowerCase(),
+      code,
+      purpose: 'signup',
+    );
     if (!mounted) return;
-
     setState(() => _isLoading = false);
 
     if (!result.ok) {
@@ -176,52 +188,89 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
 
-    // OTP valid -> proceed to Step 2: Valid government ID photo
+    _cooldownTimer?.cancel();
     setState(() {
+      _emailToken = result.token;
+      _cooldown = 0;
       _errorMessage = null;
       _step = 2;
     });
   }
 
-  // Step 2: Pick or capture government ID photo
-  Future<void> _pickIdPhoto(ImageSource source) async {
+  // Step 2: ID photo (face must be present)
+  Future<void> _pickId(ImageSource source) async {
     try {
-      final XFile? picked = await _picker.pickImage(
+      final picked = await _picker.pickImage(
         source: source,
-        imageQuality: 85,
         maxWidth: 1600,
+        imageQuality: 85,
       );
-      if (picked == null || !mounted) return;
-
+      if (picked == null) return;
       setState(() {
-        _idPhotoFile = File(picked.path);
-        _faceDetected = false;
-        _extractedIdName = null;
+        _isLoading = true;
         _errorMessage = null;
       });
-    } catch (e) {
+      final file = File(picked.path);
+      final r = await KycService.checkFace(file, FaceChallenge.idPhoto);
       if (!mounted) return;
-      setState(() => _errorMessage = 'Could not capture ID photo: $e');
+      setState(() {
+        _idPhoto = r.ok ? file : null;
+        _errorMessage = r.ok
+            ? null
+            : 'We could not find a clear face photo on your ID. Retake it with the whole ID visible and no glare.';
+      });
+    } catch (e) {
+      debugPrint('pickId failed: $e');
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not read the ID photo. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  String _normalizeName(String value) {
-    return value
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z\s]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+  // Step 2: selfies (front camera only)
+  Future<void> _takeSelfie(FaceChallenge challenge) async {
+    try {
+      final picked = await _picker.pickImage(
+        source: ImageSource.camera,
+        preferredCameraDevice: CameraDevice.front,
+        maxWidth: 1280,
+        imageQuality: 85,
+      );
+      if (picked == null) return;
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+      final file = File(picked.path);
+      final r = await KycService.checkFace(file, challenge);
+      if (!mounted) return;
+      setState(() {
+        if (r.ok) {
+          if (challenge == FaceChallenge.neutral) {
+            _selfie = file;
+          } else {
+            _smile = file;
+          }
+        } else {
+          _errorMessage = r.message;
+        }
+      });
+    } catch (e) {
+      debugPrint('selfie failed: $e');
+      if (mounted) {
+        setState(() => _errorMessage = 'Could not read the selfie. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
-  bool _namesMatch(String accountName, String? idName) {
-    if (idName == null || idName.trim().isEmpty) return false;
-    return _normalizeName(accountName) == _normalizeName(idName);
-  }
-
-  // Step 2 Decision Checks: Face detected -> Compare names -> Create account
-  Future<void> _verifyIdAndCreateAccount() async {
-    if (_idPhotoFile == null) {
-      setState(() => _errorMessage = 'Please take or upload a valid government ID photo.');
+  // Final step: the server compares faces + name and creates the account
+  Future<void> _createAccount() async {
+    if (_idPhoto == null || _selfie == null || _smile == null || _emailToken == null) {
+      setState(() => _errorMessage = 'Please add your ID photo and both selfies.');
       return;
     }
 
@@ -230,92 +279,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _errorMessage = null;
     });
 
-    try {
-      // Replace these calls with your actual KycService / ML Kit / OCR methods:
-      // e.g. final analysis = await KycService.analyzeGovernmentId(_idPhotoFile!);
-      final bool faceOk = await _checkFaceOnId(_idPhotoFile!);
-      if (!mounted) return;
+    final result = await KycService.registerCustomer(
+      fullName: _nameController.text.trim(),
+      email: _emailController.text.trim().toLowerCase(),
+      password: _passwordController.text,
+      idType: _idType,
+      idImage: _idPhoto!,
+      selfie: _selfie!,
+      smileSelfie: _smile!,
+      emailToken: _emailToken!,
+    );
+    if (!mounted) return;
+    setState(() => _isLoading = false);
 
-      if (!faceOk) {
-        setState(() {
-          _isLoading = false;
-          _faceDetected = false;
-          _errorMessage = 'No face detected on the ID. Please retake the photo clearly.';
-        });
-        return;
-      }
-
-      final String? idName = await _extractNameFromId(_idPhotoFile!);
-      if (!mounted) return;
-
-      final accountName = _nameController.text.trim();
-      final matched = _namesMatch(accountName, idName);
-
-      if (!matched) {
-        setState(() {
-          _isLoading = false;
-          _faceDetected = true;
-          _extractedIdName = idName;
-          _errorMessage =
-          'Name mismatch: Account name "$accountName" does not match ID name "${idName ?? 'unreadable'}". Check your name or retake the ID photo.';
-        });
-        return;
-      }
-
-      // Both checks passed -> create Supabase Auth account
-      final email = _emailController.text.trim().toLowerCase();
-      final password = _passwordController.text;
-
-      final authResponse = await Supabase.instance.client.auth.signUp(
-        email: email,
-        password: password,
-        data: {
-          'full_name': accountName,
-          'role': 'customer',
-          'email_verified': true,
-          'id_verified': true,
-        },
-      );
-
-      final userId = authResponse.user?.id;
-      await Supabase.instance.client.from('kyc_verifications').insert({
-        'user_id': userId,
-        'email': email,
-        'entered_full_name': accountName,
-        'extracted_id_name': idName,
-        'face_detected': true,
-        'names_matched': true,
-        'status': 'approved',
-        'verified_at': DateTime.now().toUtc().toIso8601String(),
-      });
-
-      if (!mounted) return;
-      setState(() => _isLoading = false);
-
-      await _showSuccessDialog();
-    } on AuthException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _errorMessage = e.message;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _errorMessage = 'Could not complete verification or create account: $e';
-      });
+    if (!result.ok) {
+      setState(() => _errorMessage = result.message);
+      return;
     }
-  }
 
-  Future<bool> _checkFaceOnId(File photo) async {
-    // TODO: Connect to your face detection service (e.g., KycService or Google ML Kit).
-    return photo.existsSync();
-  }
-
-  Future<String?> _extractNameFromId(File photo) async {
-    // TODO: Connect to your ID OCR / name extraction service (e.g., KycService).
-    return _nameController.text.trim();
+    await _showSuccessDialog();
   }
 
   Future<void> _showSuccessDialog() async {
@@ -381,6 +363,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
+  // ---------- UI helpers ----------
   InputDecoration _fieldDecoration(String label, IconData icon, {Widget? suffix}) {
     return InputDecoration(
       labelText: label,
@@ -475,6 +458,48 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
+  Widget _errorText() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Text(
+        _errorMessage!,
+        style: const TextStyle(color: Colors.red, fontSize: 13, fontWeight: FontWeight.w500),
+        textAlign: TextAlign.center,
+      ),
+    );
+  }
+
+  Widget _photoBox(File? f, String hint, IconData icon, double h) {
+    return Container(
+      height: h,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: f != null ? const Color(0xFF10B981) : const Color(0xFFCBD5E1),
+          width: f != null ? 2 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: f != null
+          ? Image.file(f, fit: BoxFit.cover, width: double.infinity)
+          : Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 40, color: _primary),
+            const SizedBox(height: 6),
+            Text(
+              hint,
+              style: const TextStyle(color: Color(0xFF475569), fontSize: 13),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------- Steps ----------
   Widget _accountStep() {
     return Form(
       key: _formKey,
@@ -485,7 +510,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             controller: _nameController,
             textCapitalization: TextCapitalization.words,
             inputFormatters: [InputFormatters.lettersOnly],
-            decoration: _fieldDecoration('Full Name', Icons.person_outline),
+            decoration: _fieldDecoration('Full Name (as on your ID)', Icons.person_outline),
             validator: (v) => InputValidators.lettersOnly(v, fieldName: 'Full name'),
           ),
           const SizedBox(height: 16),
@@ -538,7 +563,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   _buildRequirementChip('Contains uppercase letter (A-Z)', _hasUppercase),
                   _buildRequirementChip('Contains lowercase letter (a-z)', _hasLowercase),
                   _buildRequirementChip('Contains a number (0-9)', _hasNumber),
-                  _buildRequirementChip('Contains a special character (!@#\$%)', _hasSpecialChar),
+                  _buildRequirementChip(
+                    'Contains a special character (!@#\$%)',
+                    _hasSpecialChar,
+                  ),
                 ],
               ),
             ),
@@ -635,61 +663,68 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          height: 190,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFCBD5E1)),
+        DropdownButtonFormField<String>(
+          initialValue: _idType,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'ID type',
+            border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+            filled: true,
+            fillColor: Colors.white,
           ),
-          child: _idPhotoFile == null
-              ? const Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.badge_outlined, size: 52, color: _primary),
-              SizedBox(height: 8),
-              Text(
-                'Capture or upload a clear government ID photo',
-                style: TextStyle(color: Color(0xFF475569), fontSize: 13.5),
-              ),
-            ],
-          )
-              : ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Image.file(_idPhotoFile!, fit: BoxFit.cover),
-          ),
+          items: _idTypes
+              .map((t) => DropdownMenuItem(
+            value: t,
+            child: Text(t, overflow: TextOverflow.ellipsis),
+          ))
+              .toList(),
+          onChanged: _isLoading ? null : (v) => setState(() => _idType = v ?? _idType),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
+        _photoBox(_idPhoto, 'Capture or upload a clear ID photo', Icons.badge_outlined, 190),
+        const SizedBox(height: 10),
         Row(
           children: [
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: _isLoading ? null : () => _pickIdPhoto(ImageSource.camera),
+                onPressed: _isLoading ? null : () => _pickId(ImageSource.camera),
                 icon: const Icon(Icons.camera_alt_outlined),
-                label: Text(_idPhotoFile == null ? 'Take Photo' : 'Retake Photo'),
+                label: Text(_idPhoto == null ? 'Take Photo' : 'Retake Photo'),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: _isLoading ? null : () => _pickIdPhoto(ImageSource.gallery),
+                onPressed: _isLoading ? null : () => _pickId(ImageSource.gallery),
                 icon: const Icon(Icons.photo_library_outlined),
                 label: const Text('From Gallery'),
               ),
             ),
           ],
         ),
-        if (_extractedIdName != null) ...[
-          const SizedBox(height: 10),
-          Text(
-            'Account Name: ${_nameController.text.trim()}\nDetected ID Name: $_extractedIdName',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
-          ),
-        ],
+        const SizedBox(height: 20),
+        const Text('Neutral selfie', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        _photoBox(_selfie, 'Look straight at the camera', Icons.face_outlined, 150),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _isLoading ? null : () => _takeSelfie(FaceChallenge.neutral),
+          icon: const Icon(Icons.photo_camera_front_outlined),
+          label: Text(_selfie == null ? 'Take selfie' : 'Retake'),
+        ),
+        const SizedBox(height: 16),
+        const Text('Smiling selfie', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        _photoBox(_smile, 'Give a clear smile', Icons.sentiment_satisfied_alt_outlined, 150),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _isLoading ? null : () => _takeSelfie(FaceChallenge.smile),
+          icon: const Icon(Icons.photo_camera_front_outlined),
+          label: Text(_smile == null ? 'Take selfie' : 'Retake'),
+        ),
         if (_errorMessage != null) _errorText(),
         const SizedBox(height: 20),
-        _primaryButton('VERIFY ID & CREATE ACCOUNT', _verifyIdAndCreateAccount),
+        _primaryButton('VERIFY & CREATE ACCOUNT', _createAccount),
         const SizedBox(height: 8),
         Center(
           child: TextButton(
@@ -699,21 +734,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
               _errorMessage = null;
               _step = 0;
             }),
-            child: const Text('Edit account name'),
+            child: const Text('Edit account details'),
           ),
         ),
       ],
-    );
-  }
-
-  Widget _errorText() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Text(
-        _errorMessage!,
-        style: const TextStyle(color: Colors.red, fontSize: 13, fontWeight: FontWeight.w500),
-        textAlign: TextAlign.center,
-      ),
     );
   }
 
@@ -723,7 +747,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     const subtitles = [
       'Step 1 of 3: Enter your account details',
       'Step 2 of 3: Enter the 6-digit OTP code sent to your email',
-      'Step 3 of 3: Upload a valid ID with a visible face matching your name',
+      'Step 3 of 3: Add your ID and two selfies. Your face must match the ID.',
     ];
 
     return WaterRippleScaffold(

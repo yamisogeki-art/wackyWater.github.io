@@ -55,15 +55,15 @@ const List<String> ipilBarangays = [
   'Poblacion',
   'Ipil Heights',
   'Lower Ipil Heights',
-  'Sanito',
-  'Suclema',
+  'Doña Josefa',
+  'Don Andres',
   'Bangkerohan',
   'Bacalan',
-  'Bulu-an',
+  'Buluan(Bulu-an)',
   'Caparan',
-  'Taway',
+  'Makilas',
   'Lower Taway',
-  'Tenan',
+  'labi',
 ];
 
 /// Flat, dropdown-ready list: "<Barangay>, <Municipality>" so areas with

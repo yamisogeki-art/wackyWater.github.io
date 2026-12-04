@@ -8,7 +8,7 @@ import 'admin_drawer.dart';
 class AdminDriversScreen extends StatefulWidget {
   const AdminDriversScreen({super.key});
 
-  static const List<String> vehicleTypes = ['L300', 'Bungo', 'Bitcho'];
+  static const List<String> vehicleTypes = ['L300', 'Bunggo', 'Bitcho'];
 
   @override
   State<AdminDriversScreen> createState() => _AdminDriversScreenState();

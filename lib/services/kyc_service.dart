@@ -134,10 +134,10 @@ class KycService {
   // ---------------------------------------------------------------
   // Email verification code (sent to the customer's inbox)
   // ---------------------------------------------------------------
-  static Future<OtpResult> sendEmailOtp(String email) async {
-    try {
-      final res = await _sb.functions.invoke('send-email-otp', body: {'email': email});
-      if (res.status >= 200 && res.status < 300) return const OtpResult(true, '');
+static Future<OtpResult> sendEmailOtp(String email, {String purpose = 'signup'}) async {
+try {
+final res = await _sb.functions.invoke('send-email-otp',
+body: {'email': email, 'purpose': purpose});
       return OtpResult(false, _errorFrom(res.data), waitSeconds: _waitFrom(res.data));
     } on FunctionException catch (e) {
       return OtpResult(false, _errorFrom(e.details), waitSeconds: _waitFrom(e.details));
@@ -146,10 +146,14 @@ class KycService {
     }
   }
 
-  static Future<OtpResult> verifyEmailOtp(String email, String code) async {
-    try {
-      final res = await _sb.functions.invoke('verify-email-otp', body: {'email': email, 'code': code});
-      final data = res.data;
+static Future<OtpResult> verifyEmailOtp(String email, String code, {String purpose = 'signup'}) async {
+try {
+final res = await _sb.functions.invoke('verify-email-otp',
+body: {'email': email, 'code': code, 'purpose': purpose});
+
+
+final data = res.data;
+
       if (res.status >= 200 && res.status < 300 && data is Map && data['token'] is String) {
         return OtpResult(true, '', token: data['token'] as String);
       }
@@ -175,6 +179,7 @@ class KycService {
   // ---------------------------------------------------------------
   // Upload to private Supabase Storage + create submission row
   // ---------------------------------------------------------------
+
   static Future<void> submit({
     required String userId,
     required String idType,

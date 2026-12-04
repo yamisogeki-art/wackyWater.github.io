@@ -5,8 +5,18 @@ import '../../widgets/water_ripple_scaffold.dart';
 import '../../widgets/watery_button.dart';
 import '../../constants/pricing.dart';
 import '../../theme/app_colors.dart';
+import 'order_history_screen.dart';
 import 'order_success_screen.dart';
 import 'saved_locations_screen.dart';
+
+typedef _FeeInfo = ({
+double fee,
+double distanceKm,
+String label,
+String note,
+bool isOutOfCoverage,
+String? coverageError,
+});
 
 class OrderWaterScreen extends StatefulWidget {
   const OrderWaterScreen({super.key});
@@ -16,48 +26,61 @@ class OrderWaterScreen extends StatefulWidget {
 }
 
 class _OrderWaterScreenState extends State<OrderWaterScreen> {
-  static const double _baseDeliveryFee = 20.0;
+  static const int _maxGallons = 50;
 
   int _gallons = 1;
   final String _waterType = 'purified'; // only purified water is sold
   String _orderType = 'refill'; // 'exchange' | 'refill'
   bool _isLoading = false;
+
   String _addressLabel = 'Select a delivery location';
   dynamic _selectedAddressId;
+  String? _selectedArea;
   double? _selectedLat;
   double? _selectedLng;
 
+  // Computed once per address change instead of on every read.
+  late _FeeInfo _feeInfo;
+
   double get _pricePerGallon => pricePerGallonFor(_waterType);
 
-  ({
-  double fee,
-  double distanceKm,
-  String label,
-  String note,
-  bool isOutOfCoverage,
-  String? coverageError,
-  }) get _feeDetails => calculateDeliveryFeeDetails(
-    lat: _selectedLat,
-    lng: _selectedLng,
-    areaOrAddress: _addressLabel,
-  );
-
-  // Formula: 20 + (gallon quantity * range-based per-gallon fee)
+  // Formula: base fee + (gallon quantity * range-based per-gallon fee)
   double get _deliveryFee {
-    if (_feeDetails.isOutOfCoverage) return 0.0;
-    return _baseDeliveryFee + (_gallons * _feeDetails.fee);
+    if (_feeInfo.isOutOfCoverage) return 0.0;
+    return baseDeliveryFee + (_gallons * _feeInfo.fee);
   }
 
   double get _subtotal => _gallons * _pricePerGallon;
   double get _totalPrice => _subtotal + _deliveryFee;
 
+  _FeeInfo _computeFee() => calculateDeliveryFeeDetails(
+    lat: _selectedLat,
+    lng: _selectedLng,
+    areaOrAddress: _addressLabel,
+  );
+
   @override
   void initState() {
     super.initState();
-    _loadDefaultAddress();
+    _feeInfo = _computeFee();
+    _loadLatestAddress();
   }
 
-  Future<void> _loadDefaultAddress() async {
+  /// Applies a saved address (from the DB or the picker) and refreshes the fee.
+  void _applyAddress(Map<String, dynamic> addr, {String fallbackLabel = 'Home'}) {
+    setState(() {
+      _selectedAddressId = addr['id'];
+      _selectedArea = addr['area'] as String?;
+      _addressLabel =
+      '${addr['label'] ?? fallbackLabel} (${addr['area'] ?? 'No area set'})';
+      _selectedLat = (addr['latitude'] as num?)?.toDouble();
+      _selectedLng = (addr['longitude'] as num?)?.toDouble();
+      _feeInfo = _computeFee();
+    });
+  }
+
+  /// Pre-selects the most recently added saved address.
+  Future<void> _loadLatestAddress() async {
     try {
       final userId = Supabase.instance.client.auth.currentUser?.id;
       if (userId == null) return;
@@ -70,14 +93,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
           .limit(1);
 
       if (response.isNotEmpty && mounted && _selectedAddressId == null) {
-        final addr = response.first;
-        setState(() {
-          _selectedAddressId = addr['id'];
-          _addressLabel =
-          '${addr['label'] ?? 'Home'} (${addr['area'] ?? 'No area set'})';
-          _selectedLat = (addr['latitude'] as num?)?.toDouble();
-          _selectedLng = (addr['longitude'] as num?)?.toDouble();
-        });
+        _applyAddress(Map<String, dynamic>.from(response.first));
       }
     } catch (e) {
       debugPrint('Error pre-loading saved location: $e');
@@ -85,23 +101,31 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
   }
 
   Future<void> _selectAddress() async {
-    final result = await Navigator.push(
-    context,
-    MaterialPageRoute(builder: (_) => const SavedLocationsScreen(isPicker: true)),
+    final result = await Navigator.push<dynamic>(
+      context,
+      MaterialPageRoute(builder: (_) => const SavedLocationsScreen(isPicker: true)),
     );
 
-    if (result != null && mounted) {
-      setState(() {
-        _addressLabel =
-        '${result['label'] ?? 'Unnamed'} (${result['area'] ?? 'No area set'})';
-        _selectedAddressId = result['id'];
-        _selectedLat = (result['latitude'] as num?)?.toDouble();
-        _selectedLng = (result['longitude'] as num?)?.toDouble();
-      });
+    if (result is Map && mounted) {
+      _applyAddress(Map<String, dynamic>.from(result), fallbackLabel: 'Unnamed');
     }
   }
 
+  void _changeGallons(int delta) {
+    final next = _gallons + delta;
+    if (next < 1) return;
+    if (next > _maxGallons) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Maximum of $_maxGallons gallons per order.')),
+      );
+      return;
+    }
+    setState(() => _gallons = next);
+  }
+
   Future<void> _confirmAndPlaceOrder() async {
+    if (_isLoading) return;
+
     if (_selectedAddressId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please select a delivery location first.')),
@@ -109,7 +133,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
       return;
     }
 
-    final feeInfo = _feeDetails;
+    final feeInfo = _feeInfo;
     if (feeInfo.isOutOfCoverage) {
       showDialog(
         context: context,
@@ -168,10 +192,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
               'Gallons:',
               '$_gallons ${_gallons == 1 ? 'gallon' : 'gallons'}',
             ),
-            _summaryRow(
-              'Water Type:',
-              _waterType == 'mineral' ? 'Mineral Water' : 'Purified Water',
-            ),
+            _summaryRow('Water Type:', 'Purified Water'),
             _summaryRow(
               'Order Type:',
               _orderType == 'exchange' ? 'Exchange Container' : 'Refill Container',
@@ -239,10 +260,18 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
   }
 
   Future<void> _placeOrder() async {
+    if (_isLoading) return;
     setState(() => _isLoading = true);
 
     try {
-      final userId = Supabase.instance.client.auth.currentUser?.id;
+      final user = Supabase.instance.client.auth.currentUser;
+      final userId = user?.id;
+
+      // Best-effort customer name from the auth profile. Adjust the keys to
+      // match what your sign-up flow stores in user metadata.
+      final meta = user?.userMetadata;
+      final customerName =
+      (meta?['full_name'] ?? meta?['name'] ?? meta?['display_name']) as String?;
 
       final response = await Supabase.instance.client
           .from('delivery_requests')
@@ -255,12 +284,17 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
         'status': 'pending',
         'water_type': _waterType,
         'order_type': _orderType,
+        if (_selectedArea != null) 'area': _selectedArea,
+        if (customerName != null && customerName.trim().isNotEmpty)
+          'customer_name': customerName.trim(),
       })
           .select()
           .single();
 
       if (mounted) {
-        Navigator.push(
+        // Replace this screen so Back from the success/history screens can
+        // never return to a filled-in form and place the same order twice.
+        Navigator.pushReplacement(
           context,
           MaterialPageRoute(
             builder: (_) => OrderSuccessScreen(
@@ -332,10 +366,22 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final feeInfo = _feeDetails;
+    final feeInfo = _feeInfo;
 
     return WaterRippleScaffold(
-      appBar: AppBar(title: const Text('Order Water')),
+      appBar: AppBar(
+        title: const Text('Order Water'),
+        actions: [
+          IconButton(
+            tooltip: 'Order history',
+            icon: const Icon(Icons.history),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const OrderHistoryScreen()),
+            ),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Column(
           children: [
@@ -429,12 +475,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          _roundButton(
-                            Icons.remove,
-                                () => setState(
-                                  () => _gallons = _gallons > 1 ? _gallons - 1 : 1,
-                            ),
-                          ),
+                          _roundButton(Icons.remove, () => _changeGallons(-1)),
                           Text(
                             '$_gallons',
                             style: const TextStyle(
@@ -442,10 +483,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-                          _roundButton(
-                            Icons.add,
-                                () => setState(() => _gallons++),
-                          ),
+                          _roundButton(Icons.add, () => _changeGallons(1)),
                         ],
                       ),
                     ),
@@ -479,7 +517,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                                 style: TextStyle(fontSize: 15, color: AppColors.textMuted),
                               ),
                               Text(
-                                '${feeInfo.label} • ₱20 + ($_gallons × ₱${feeInfo.fee.toStringAsFixed(2)})',
+                                '${feeInfo.label} • ₱${baseDeliveryFee.toStringAsFixed(0)} + ($_gallons × ₱${feeInfo.fee.toStringAsFixed(2)})',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: feeInfo.isOutOfCoverage

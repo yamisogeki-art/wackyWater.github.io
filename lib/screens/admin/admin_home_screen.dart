@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'admin_dashboard_tab.dart';
+import 'admin_dashboard_tab.dart' hide DeliveryScheduleScreen;
 import 'admin_drawer.dart';
 import 'admin_driver_map_screen.dart';
 import 'daily_transactions_screen.dart';
@@ -20,13 +20,13 @@ class AdminHomeScreen extends StatefulWidget {
 
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
   // Created once so each page keeps its state while you move between them.
-  final List<Widget> _pages = const [
-    AdminDashboardTab(),
-    AdminDriverMapScreen(),
-    DeliveryRequestsScreen(),
-    DeliveryScheduleScreen(),
-    DailyTransactionsScreen(),
-    ForecastScreen(),
+  final List<Widget> _pages = [
+    const AdminDashboardTab(),
+    const AdminDriverMapScreen(),
+    const DeliveryRequestsScreen(),
+    const DeliveryScheduleScreen(),
+    const DailyTransactionsScreen(),
+    const ForecastScreen(),
   ];
 
   @override
@@ -50,7 +50,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
       },
       child: ValueListenableBuilder<int>(
         valueListenable: AdminNav.tab,
-        builder: (context, index, _) => Scaffold(body: IndexedStack(index: index, children: _pages)),
+        builder: (context, index, _) => Scaffold(
+          body: IndexedStack(index: index, children: _pages),
+        ),
       ),
     );
   }
