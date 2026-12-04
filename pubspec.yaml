@@ -1,11 +1,12 @@
 name: final1
 description: WackySmart customer/driver mobile app with role-based routing.
 publish_to: 'none'
-version: 1.3.0+15
+version: 1.3.0+17
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
-
+dependency_overrides:
+  archive: ^4.7.0
 dependencies:
   flutter:
     sdk: flutter
