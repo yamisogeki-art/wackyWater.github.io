@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../services/kyc_service.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/validators.dart';
 import '../../widgets/app_inputs.dart';
 import '../../widgets/brand_header.dart';
 import '../../widgets/water_ripple_scaffold.dart';
 import '../../widgets/watery_button.dart';
-import '../../services/kyc_service.dart';
 import 'forgot_password_screen.dart';
 import 'register_screen.dart';
 
@@ -41,7 +42,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     try {
       await Supabase.instance.client.auth.signInWithPassword(
-        email: _emailController.text.trim(),
+        email: _emailController.text.trim().toLowerCase(),
         password: _passwordController.text,
       );
 
@@ -76,7 +77,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 32),
                   const Text(
                     'Sign In',
-                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AppColors.textDark),
+                    style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textDark,
+                    ),
                   ),
                   const SizedBox(height: 20),
                   const FieldLabel('Email'),
@@ -95,10 +100,13 @@ class _LoginScreenState extends State<LoginScreen> {
                       hint: '••••••••••••',
                       suffixIcon: IconButton(
                         icon: Icon(
-                          _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                          _obscurePassword
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
                           size: 20,
                         ),
-                        onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                        onPressed: () =>
+                            setState(() => _obscurePassword = !_obscurePassword),
                       ),
                     ),
                     validator: (v) => InputValidators.required(v, fieldName: 'Password'),
@@ -107,13 +115,21 @@ class _LoginScreenState extends State<LoginScreen> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton(
-                      style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero),
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        minimumSize: Size.zero,
+                      ),
                       onPressed: () {
                         Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
+                          MaterialPageRoute(
+                            builder: (_) => const ForgotPasswordScreen(),
+                          ),
                         );
                       },
-                      child: const Text('Forgot Password?', style: TextStyle(color: AppColors.primary, fontSize: 13)),
+                      child: const Text(
+                        'Forgot Password?',
+                        style: TextStyle(color: AppColors.primary, fontSize: 13),
+                      ),
                     ),
                   ),
                   if (_errorMessage != null) ...[
@@ -134,12 +150,21 @@ class _LoginScreenState extends State<LoginScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text("Don't have an account? ", style: TextStyle(fontSize: 13, color: Colors.black87)),
+                      const Text(
+                        "Don't have an account? ",
+                        style: TextStyle(fontSize: 13, color: Colors.black87),
+                      ),
                       GestureDetector(
-                        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RegisterScreen())),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const RegisterScreen()),
+                        ),
                         child: const Text(
                           'Register here',
-                          style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold, fontSize: 13),
+                          style: TextStyle(
+                            color: AppColors.primary,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
                         ),
                       ),
                     ],

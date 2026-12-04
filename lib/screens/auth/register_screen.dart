@@ -28,30 +28,81 @@ class _RegisterScreenState extends State<RegisterScreen> {
     'PRC ID',
   ];
 
+  static const _termsAndConditionsText = '''
+Please read these terms carefully before creating an account. By checking the box at the end, you confirm that you have read, understood, and agreed to them.
+
+1. About the Service
+This application is operated by Wacky Water Delivery Refilling Station, Libertad, Tungawan, Zamboanga Sibugay. It allows customers to register, place orders for water refills or new gallons, choose pickup or delivery, and track their orders.
+
+2. Account Registration
+You must provide true, accurate, and complete information, including your name, contact number, and delivery address.
+You must verify your account as required by the Station. An unverified account may not be able to place orders.
+You may only create one account for yourself. You are responsible for keeping your login details secret and for all activity under your account.
+Please keep your information up to date so your orders can be delivered correctly.
+
+3. Placing Orders
+An order is confirmed only after the Station accepts it. The Station may decline or cancel an order if stock, riders, or the delivery area are not available.
+Orders must be genuine. Fake, prank, or repeated duplicate orders are not allowed. The system checks for these, and the Station may suspend or remove accounts that submit them.
+You must indicate whether you are exchanging an empty gallon or buying a new one. Please make sure the empty gallon is available when the rider arrives.
+
+4. Delivery and Location
+The delivery fee is calculated automatically based on the distance between the Station and the delivery location you set. The fee is shown before you confirm your order.
+You agree to let the app use the location you set so that your order can be assigned to a rider and delivered. Please make sure the pin and address are correct and that someone can receive the order.
+Delivery times are estimates and may change because of weather, road conditions, or high demand.
+If the rider cannot reach you or the address is wrong, the Station may cancel the order, and you may be asked to reorder.
+
+5. Payment
+Payment may be made in cash or through Cash-on-Delivery (COD), as available in the app.
+For COD, you must pay the full amount, including the delivery fee, to the rider upon delivery. Riders record the payment and later hand it over to the Station.
+Repeated refusal to pay for confirmed orders may lead to restrictions on COD or suspension of your account.
+
+6. Cancellations and Concerns
+You may cancel an order before the rider has picked it up. Once the order is out for delivery, cancellation may no longer be possible.
+If you have a problem with your order, such as wrong quantity or damaged gallons, please report it to the Station as soon as possible.
+
+7. Data Privacy
+The Station collects and uses your personal information in accordance with the Data Privacy Act of 2012 (Republic Act No. 10173).
+
+What we collect: your name, contact number, address, location pin, order history, and payment status.
+Why we collect it: to verify your account, process and deliver your orders, record payments, prevent fake orders, and improve our service.
+Demand forecasting: order records are also used to study and forecast water demand. For this purpose, the data are used in summary form and are not shared in a way that identifies you.
+Who can see it: only authorized Station staff and the rider assigned to your order, and only as needed to complete the delivery.
+Your rights: you may ask to see, correct, or delete your information, or withdraw your consent, by contacting the Station.
+Your information is not sold to third parties.
+
+8. Acceptable Use
+You agree not to give false information, misuse another person's account, harass riders or staff, or try to damage or interfere with the system.
+
+9. Suspension and Termination
+The Station may suspend or close an account that breaks these terms. You may ask to close your account at any time.
+
+10. Changes to These Terms
+The Station may update these terms. Continued use of the app after changes means you accept the updated terms.
+
+11. Contact
+For questions or requests about these terms or your data, contact the Station at: 09566481160 / montigojabber5@gmail.com''';
+
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
+  final _phoneController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
   final _codeController = TextEditingController();
   final _picker = ImagePicker();
 
-  // 0 = account info, 1 = email OTP, 2 = ID + selfies
-  int _step = 0;
-
+  int _step = 0; // 0 = account info, 1 = email OTP, 2 = valid ID
   int _cooldown = 0;
   Timer? _cooldownTimer;
   bool _isLoading = false;
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
+  bool _acceptedTerms = false;
   String? _errorMessage;
-
-  String? _emailToken; // proof the email was verified (sent to register-customer)
+  String? _emailToken;
 
   String _idType = _idTypes.first;
   File? _idPhoto;
-  File? _selfie;
-  File? _smile;
 
   @override
   void initState() {
@@ -67,13 +118,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _codeController.dispose();
     _passwordController.removeListener(_onPasswordChanged);
     _nameController.dispose();
+    _phoneController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     _confirmController.dispose();
     super.dispose();
   }
 
-  // Password strength
   bool get _hasMinLength => _passwordController.text.length >= 8;
   bool get _hasUppercase => _passwordController.text.contains(RegExp(r'[A-Z]'));
   bool get _hasLowercase => _passwordController.text.contains(RegExp(r'[a-z]'));
@@ -86,6 +137,27 @@ class _RegisterScreenState extends State<RegisterScreen> {
           _hasLowercase &&
           _hasNumber &&
           _hasSpecialChar;
+
+  String _normalizePhoneNumber(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[\s\-()]'), '');
+    if (cleaned.startsWith('+63')) return '0${cleaned.substring(3)}';
+    if (cleaned.startsWith('63') && cleaned.length == 12) {
+      return '0${cleaned.substring(2)}';
+    }
+    return cleaned;
+  }
+
+  String? _validatePhoneNumber(String? value) {
+    final raw = value?.trim() ?? '';
+    if (raw.isEmpty) {
+      return 'Please enter your mobile number.';
+    }
+    final normalized = _normalizePhoneNumber(raw);
+    if (!RegExp(r'^09\d{9}$').hasMatch(normalized)) {
+      return 'Enter a valid 11-digit mobile number (e.g., 09XXXXXXXXX).';
+    }
+    return null;
+  }
 
   void _startCooldown(int seconds) {
     _cooldownTimer?.cancel();
@@ -104,9 +176,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     });
   }
 
-  // Step 0 -> 1: validate account info and send the signup OTP
   Future<void> _nextFromAccount() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
     if (!_isPasswordStrong) {
       setState(() => _errorMessage =
       'Please meet all strong password requirements before continuing.');
@@ -118,55 +189,71 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _errorMessage = null;
     });
 
-    final result = await KycService.sendEmailOtp(
-      _emailController.text.trim().toLowerCase(),
-      purpose: 'signup',
-    );
-    if (!mounted) return;
-    setState(() => _isLoading = false);
+    try {
+      final result = await KycService.sendEmailOtp(
+        _emailController.text.trim().toLowerCase(),
+        purpose: 'signup',
+      );
+      if (!mounted) return;
+      setState(() => _isLoading = false);
 
-    if (!result.ok) {
-      setState(() => _errorMessage = result.message);
-      if (result.waitSeconds != null) _startCooldown(result.waitSeconds!);
-      return;
+      if (!result.ok) {
+        setState(() => _errorMessage = result.message);
+        if (result.waitSeconds != null) _startCooldown(result.waitSeconds!);
+        return;
+      }
+
+      _codeController.clear();
+      _startCooldown(result.waitSeconds ?? 60);
+      setState(() => _step = 1);
+    } catch (e) {
+      debugPrint('signup sendOtp failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Unable to send OTP code. Please try again.';
+      });
     }
-
-    _codeController.clear();
-    _startCooldown(60);
-    setState(() => _step = 1);
   }
 
   Future<void> _resendCode() async {
+    if (_cooldown > 0 || _isLoading) return;
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
-    final result = await KycService.sendEmailOtp(
-      _emailController.text.trim().toLowerCase(),
-      purpose: 'signup',
-    );
-    if (!mounted) return;
-    setState(() => _isLoading = false);
+    try {
+      final result = await KycService.sendEmailOtp(
+        _emailController.text.trim().toLowerCase(),
+        purpose: 'signup',
+      );
+      if (!mounted) return;
+      setState(() => _isLoading = false);
 
-    if (!result.ok) {
-      setState(() => _errorMessage = result.message);
-      if (result.waitSeconds != null) _startCooldown(result.waitSeconds!);
-      return;
+      if (!result.ok) {
+        setState(() => _errorMessage = result.message);
+        if (result.waitSeconds != null) _startCooldown(result.waitSeconds!);
+        return;
+      }
+
+      _codeController.clear();
+      _startCooldown(result.waitSeconds ?? 60);
+    } catch (e) {
+      debugPrint('signup resendCode failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Unable to resend OTP code. Please try again.';
+      });
     }
-
-    _codeController.clear();
-    _startCooldown(60);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('A new code was sent to your email.')),
-    );
   }
 
-  // Step 1 -> 2: verify the OTP and keep the token
-  Future<void> _verifyOtpCode() async {
+  Future<void> _verifySignupOtp() async {
     final code = _codeController.text.trim();
     if (code.length != 6) {
-      setState(() => _errorMessage = 'Enter the 6-digit code from your email.');
+      setState(() => _errorMessage = 'Enter the 6-digit code sent to your email.');
       return;
     }
 
@@ -175,204 +262,175 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _errorMessage = null;
     });
 
-    final result = await KycService.verifyEmailOtp(
-      _emailController.text.trim().toLowerCase(),
-      code,
-      purpose: 'signup',
-    );
-    if (!mounted) return;
-    setState(() => _isLoading = false);
+    try {
+      final result = await KycService.verifyEmailOtp(
+        _emailController.text.trim().toLowerCase(),
+        code,
+        purpose: 'signup',
+      );
+      if (!mounted) return;
+      setState(() => _isLoading = false);
 
-    if (!result.ok) {
-      setState(() => _errorMessage = result.message);
-      return;
+      if (!result.ok || result.token == null || result.token!.isEmpty) {
+        setState(() => _errorMessage =
+        result.message.isNotEmpty ? result.message : 'Invalid or expired OTP code.');
+        return;
+      }
+
+      _cooldownTimer?.cancel();
+      setState(() {
+        _cooldown = 0;
+        _emailToken = result.token;
+        _errorMessage = null;
+        _step = 2;
+      });
+    } catch (e) {
+      debugPrint('signup verifyOtp failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Unable to verify OTP code. Please try again.';
+      });
     }
-
-    _cooldownTimer?.cancel();
-    setState(() {
-      _emailToken = result.token;
-      _cooldown = 0;
-      _errorMessage = null;
-      _step = 2;
-    });
   }
 
-  // Step 2: ID photo (face must be present)
-  Future<void> _pickId(ImageSource source) async {
+  Future<void> _pickIdImage(ImageSource source) async {
     try {
       final picked = await _picker.pickImage(
         source: source,
-        maxWidth: 1600,
-        imageQuality: 85,
-      );
-      if (picked == null) return;
-      setState(() {
-        _isLoading = true;
-        _errorMessage = null;
-      });
-      final file = File(picked.path);
-      final r = await KycService.checkFace(file, FaceChallenge.idPhoto);
-      if (!mounted) return;
-      setState(() {
-        _idPhoto = r.ok ? file : null;
-        _errorMessage = r.ok
-            ? null
-            : 'We could not find a clear face photo on your ID. Retake it with the whole ID visible and no glare.';
-      });
-    } catch (e) {
-      debugPrint('pickId failed: $e');
-      if (mounted) {
-        setState(() => _errorMessage = 'Could not read the ID photo. Please try again.');
-      }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  // Step 2: selfies (front camera only)
-  Future<void> _takeSelfie(FaceChallenge challenge) async {
-    try {
-      final picked = await _picker.pickImage(
-        source: ImageSource.camera,
-        preferredCameraDevice: CameraDevice.front,
+        imageQuality: 80,
         maxWidth: 1280,
-        imageQuality: 85,
       );
-      if (picked == null) return;
-      setState(() {
-        _isLoading = true;
-        _errorMessage = null;
-      });
-      final file = File(picked.path);
-      final r = await KycService.checkFace(file, challenge);
-      if (!mounted) return;
-      setState(() {
-        if (r.ok) {
-          if (challenge == FaceChallenge.neutral) {
-            _selfie = file;
-          } else {
-            _smile = file;
-          }
-        } else {
-          _errorMessage = r.message;
-        }
-      });
-    } catch (e) {
-      debugPrint('selfie failed: $e');
-      if (mounted) {
-        setState(() => _errorMessage = 'Could not read the selfie. Please try again.');
+      if (picked != null && mounted) {
+        setState(() {
+          _errorMessage = null;
+          _idPhoto = File(picked.path);
+        });
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+    } catch (e) {
+      debugPrint('pickIdImage failed: $e');
+      if (!mounted) return;
+      setState(() => _errorMessage = 'Could not capture or select ID photo.');
     }
   }
 
-  // Final step: the server compares faces + name and creates the account
-  Future<void> _createAccount() async {
-    if (_idPhoto == null || _selfie == null || _smile == null || _emailToken == null) {
-      setState(() => _errorMessage = 'Please add your ID photo and both selfies.');
-      return;
-    }
-
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    final result = await KycService.registerCustomer(
-      fullName: _nameController.text.trim(),
-      email: _emailController.text.trim().toLowerCase(),
-      password: _passwordController.text,
-      idType: _idType,
-      idImage: _idPhoto!,
-      selfie: _selfie!,
-      smileSelfie: _smile!,
-      emailToken: _emailToken!,
-    );
-    if (!mounted) return;
-    setState(() => _isLoading = false);
-
-    if (!result.ok) {
-      setState(() => _errorMessage = result.message);
-      return;
-    }
-
-    await _showSuccessDialog();
-  }
-
-  Future<void> _showSuccessDialog() async {
+  Future<void> _showTermsDialog() async {
     await showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Column(
-          children: [
-            Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 64),
-            SizedBox(height: 12),
-            Text(
-              'Account Created!',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
-            ),
-          ],
-        ),
-        content: const Text(
-          'Your email and government ID have been verified, and your WackySmart account is ready.',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 14, color: Color(0xFF475569)),
+      builder: (ctx) => AlertDialog(
+        title: const Text('Terms and Conditions'),
+        content: const SingleChildScrollView(
+          child: Text(
+            _termsAndConditionsText,
+            style: TextStyle(fontSize: 13, height: 1.45),
+          ),
         ),
         actions: [
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _primary,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                if (mounted) Navigator.pop(context);
-              },
-              child: const Text(
-                'Continue to Login',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-              ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _primary,
+              foregroundColor: Colors.white,
             ),
+            onPressed: () {
+              setState(() {
+                _acceptedTerms = true;
+                _errorMessage = null;
+              });
+              Navigator.pop(ctx);
+            },
+            child: const Text('Accept'),
           ),
         ],
       ),
     );
   }
 
-  void _back() {
-    if (_step == 0) {
-      Navigator.pop(context);
-    } else if (_step == 1) {
-      _cooldownTimer?.cancel();
+  Future<void> _submitRegistration() async {
+    if (_emailToken == null || _emailToken!.isEmpty) {
       setState(() {
-        _cooldown = 0;
-        _errorMessage = null;
-        _step = 0;
-      });
-    } else {
-      setState(() {
-        _errorMessage = null;
+        _errorMessage = 'Please verify your email OTP first.';
         _step = 1;
       });
+      return;
     }
-  }
+    if (_idPhoto == null) {
+      setState(() => _errorMessage = 'Please provide a clear photo of your valid ID.');
+      return;
+    }
+    if (!_acceptedTerms) {
+      setState(() =>
+      _errorMessage = 'Please read and accept the Terms and Conditions.');
+      return;
+    }
 
-  // ---------- UI helpers ----------
-  InputDecoration _fieldDecoration(String label, IconData icon, {Widget? suffix}) {
-    return InputDecoration(
-      labelText: label,
-      border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
-      prefixIcon: Icon(icon),
-      filled: true,
-      fillColor: Colors.white,
-      suffixIcon: suffix,
-    );
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final normalizedPhone = _normalizePhoneNumber(_phoneController.text);
+      final email = _emailController.text.trim().toLowerCase();
+      final fullName = _nameController.text.trim();
+
+      debugPrint(
+        'Ready to register: $fullName | $email | $normalizedPhone | $_idType | ${_idPhoto!.path}',
+      );
+
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Column(
+            children: [
+              Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 58),
+              SizedBox(height: 10),
+              Text(
+                'Registration Submitted',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 19),
+              ),
+            ],
+          ),
+          content: const Text(
+            'Your account details and valid ID have been submitted.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13.5, color: Color(0xFF475569)),
+          ),
+          actions: [
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: () {
+                  Navigator.pop(dialogContext);
+                  if (mounted) Navigator.pop(context);
+                },
+                child: const Text('Back to Login'),
+              ),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      debugPrint('registerCustomer failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Could not complete registration. Please try again.';
+      });
+    }
   }
 
   Widget _buildRequirementChip(String label, bool isMet) {
@@ -399,8 +457,70 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
+  Widget _buildIdPickerCard() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Valid ID Photo',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+          ),
+          const SizedBox(height: 2),
+          const Text(
+            'Make sure all text and corners are clear and readable.',
+            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+          ),
+          const SizedBox(height: 10),
+          if (_idPhoto != null) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.file(
+                _idPhoto!,
+                height: 160,
+                width: double.infinity,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _isLoading
+                      ? null
+                      : () => _pickIdImage(ImageSource.camera),
+                  icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                  label: const Text('Camera'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _isLoading
+                      ? null
+                      : () => _pickIdImage(ImageSource.gallery),
+                  icon: const Icon(Icons.photo_library_outlined, size: 18),
+                  label: const Text('Gallery'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _stepIndicator() {
-    const labels = ['Account Info', 'Verify Email', 'ID Verification'];
+    const labels = ['Account', 'Verify OTP', 'Valid ID'];
     return Row(
       children: List.generate(3, (i) {
         final active = i <= _step;
@@ -419,7 +539,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               Text(
                 labels[i],
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 12,
                   fontWeight: active ? FontWeight.bold : FontWeight.normal,
                   color: active ? _primary : const Color(0xFF94A3B8),
                 ),
@@ -431,371 +551,368 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  Widget _primaryButton(String label, VoidCallback? onPressed) {
-    return SizedBox(
-      height: 52,
-      child: ElevatedButton(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: _primary,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-        onPressed: _isLoading ? null : onPressed,
-        child: _isLoading
-            ? const SizedBox(
-          width: 20,
-          height: 20,
-          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-        )
-            : Text(
-          label,
-          style: const TextStyle(
-            fontSize: 15.5,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-          ),
-        ),
-      ),
-    );
+  Widget _loadingOr(String label) {
+    return _isLoading
+        ? const SizedBox(
+      width: 20,
+      height: 20,
+      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+    )
+        : Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold));
   }
 
-  Widget _errorText() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Text(
-        _errorMessage!,
-        style: const TextStyle(color: Colors.red, fontSize: 13, fontWeight: FontWeight.w500),
-        textAlign: TextAlign.center,
-      ),
-    );
-  }
-
-  Widget _photoBox(File? f, String hint, IconData icon, double h) {
-    return Container(
-      height: h,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: f != null ? const Color(0xFF10B981) : const Color(0xFFCBD5E1),
-          width: f != null ? 2 : 1,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: f != null
-          ? Image.file(f, fit: BoxFit.cover, width: double.infinity)
-          : Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 40, color: _primary),
-            const SizedBox(height: 6),
-            Text(
-              hint,
-              style: const TextStyle(color: Color(0xFF475569), fontSize: 13),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ---------- Steps ----------
-  Widget _accountStep() {
-    return Form(
-      key: _formKey,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextFormField(
-            controller: _nameController,
-            textCapitalization: TextCapitalization.words,
-            inputFormatters: [InputFormatters.lettersOnly],
-            decoration: _fieldDecoration('Full Name (as on your ID)', Icons.person_outline),
-            validator: (v) => InputValidators.lettersOnly(v, fieldName: 'Full name'),
-          ),
-          const SizedBox(height: 16),
-          TextFormField(
-            controller: _emailController,
-            keyboardType: TextInputType.emailAddress,
-            decoration: _fieldDecoration('Email Address', Icons.email_outlined),
-            validator: (v) => InputValidators.email(v),
-          ),
-          const SizedBox(height: 16),
-          TextFormField(
-            controller: _passwordController,
-            obscureText: _obscurePassword,
-            decoration: _fieldDecoration(
-              'Password',
-              Icons.lock_outline,
-              suffix: IconButton(
-                icon: Icon(
-                  _obscurePassword
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
-                ),
-                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-              ),
-            ),
-            validator: (v) => InputValidators.password(v),
-          ),
-          if (_passwordController.text.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Password Requirements:',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF334155),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  _buildRequirementChip('At least 8 characters long', _hasMinLength),
-                  _buildRequirementChip('Contains uppercase letter (A-Z)', _hasUppercase),
-                  _buildRequirementChip('Contains lowercase letter (a-z)', _hasLowercase),
-                  _buildRequirementChip('Contains a number (0-9)', _hasNumber),
-                  _buildRequirementChip(
-                    'Contains a special character (!@#\$%)',
-                    _hasSpecialChar,
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 16),
-          TextFormField(
-            controller: _confirmController,
-            obscureText: _obscureConfirmPassword,
-            decoration: _fieldDecoration(
-              'Confirm Password',
-              Icons.lock_outline,
-              suffix: IconButton(
-                icon: Icon(
-                  _obscureConfirmPassword
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
-                ),
-                onPressed: () =>
-                    setState(() => _obscureConfirmPassword = !_obscureConfirmPassword),
-              ),
-            ),
-            validator: (v) => v != _passwordController.text
-                ? 'Passwords do not match. Please try again.'
-                : null,
-          ),
-          if (_errorMessage != null) _errorText(),
-          const SizedBox(height: 24),
-          _primaryButton('Next: Verify Email', _nextFromAccount),
-        ],
-      ),
-    );
-  }
-
-  Widget _emailStep() {
-    final email = _emailController.text.trim();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Icon(Icons.mark_email_read_outlined, size: 56, color: _primary),
-        const SizedBox(height: 14),
-        Text(
-          'We sent a 6-digit code to\n$email\nEnter it below to verify your email.',
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: Color(0xFF475569), fontSize: 13.5, height: 1.4),
-        ),
-        const SizedBox(height: 22),
-        TextField(
-          controller: _codeController,
-          keyboardType: TextInputType.number,
-          textAlign: TextAlign.center,
-          maxLength: 6,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: 12),
-          decoration: const InputDecoration(
-            counterText: '',
-            hintText: '------',
-            filled: true,
-            fillColor: Colors.white,
-            border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
-          ),
-          onSubmitted: (_) => _verifyOtpCode(),
-        ),
-        if (_errorMessage != null) _errorText(),
-        const SizedBox(height: 20),
-        _primaryButton('VERIFY CODE & CONTINUE', _verifyOtpCode),
-        const SizedBox(height: 8),
-        Center(
-          child: TextButton(
-            onPressed: (_cooldown > 0 || _isLoading) ? null : _resendCode,
-            child: Text(_cooldown > 0 ? 'Resend code in ${_cooldown}s' : 'Resend code'),
-          ),
-        ),
-        Center(
-          child: TextButton(
-            onPressed: _isLoading
-                ? null
-                : () => setState(() {
-              _step = 0;
-              _errorMessage = null;
-            }),
-            child: const Text('Use a different email'),
-          ),
-        ),
-        const Text(
-          'Check your spam folder if you do not see the email. The code expires in 10 minutes.',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
-        ),
-      ],
-    );
-  }
-
-  Widget _idStep() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DropdownButtonFormField<String>(
-          initialValue: _idType,
-          isExpanded: true,
-          decoration: const InputDecoration(
-            labelText: 'ID type',
-            border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
-            filled: true,
-            fillColor: Colors.white,
-          ),
-          items: _idTypes
-              .map((t) => DropdownMenuItem(
-            value: t,
-            child: Text(t, overflow: TextOverflow.ellipsis),
-          ))
-              .toList(),
-          onChanged: _isLoading ? null : (v) => setState(() => _idType = v ?? _idType),
-        ),
-        const SizedBox(height: 14),
-        _photoBox(_idPhoto, 'Capture or upload a clear ID photo', Icons.badge_outlined, 190),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _isLoading ? null : () => _pickId(ImageSource.camera),
-                icon: const Icon(Icons.camera_alt_outlined),
-                label: Text(_idPhoto == null ? 'Take Photo' : 'Retake Photo'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _isLoading ? null : () => _pickId(ImageSource.gallery),
-                icon: const Icon(Icons.photo_library_outlined),
-                label: const Text('From Gallery'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        const Text('Neutral selfie', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        _photoBox(_selfie, 'Look straight at the camera', Icons.face_outlined, 150),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _isLoading ? null : () => _takeSelfie(FaceChallenge.neutral),
-          icon: const Icon(Icons.photo_camera_front_outlined),
-          label: Text(_selfie == null ? 'Take selfie' : 'Retake'),
-        ),
-        const SizedBox(height: 16),
-        const Text('Smiling selfie', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        _photoBox(_smile, 'Give a clear smile', Icons.sentiment_satisfied_alt_outlined, 150),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _isLoading ? null : () => _takeSelfie(FaceChallenge.smile),
-          icon: const Icon(Icons.photo_camera_front_outlined),
-          label: Text(_smile == null ? 'Take selfie' : 'Retake'),
-        ),
-        if (_errorMessage != null) _errorText(),
-        const SizedBox(height: 20),
-        _primaryButton('VERIFY & CREATE ACCOUNT', _createAccount),
-        const SizedBox(height: 8),
-        Center(
-          child: TextButton(
-            onPressed: _isLoading
-                ? null
-                : () => setState(() {
-              _errorMessage = null;
-              _step = 0;
-            }),
-            child: const Text('Edit account details'),
-          ),
-        ),
-      ],
-    );
-  }
+  ButtonStyle get _buttonStyle => ElevatedButton.styleFrom(
+    backgroundColor: _primary,
+    foregroundColor: Colors.white,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+  );
 
   @override
   Widget build(BuildContext context) {
-    const titles = ['Create Account', 'Verify Your Email', 'Government ID Check'];
-    const subtitles = [
-      'Step 1 of 3: Enter your account details',
-      'Step 2 of 3: Enter the 6-digit OTP code sent to your email',
-      'Step 3 of 3: Add your ID and two selfies. Your face must match the ID.',
-    ];
-
     return WaterRippleScaffold(
-      appBar: AppBar(
-        title: const Text('Create Account'),
-        leading: BackButton(onPressed: _isLoading ? null : _back),
-      ),
+      appBar: AppBar(title: const Text('Create Account')),
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _stepIndicator(),
-                const SizedBox(height: 20),
-                const Icon(Icons.water_drop_rounded, size: 56, color: _primary),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _stepIndicator(),
+              const SizedBox(height: 22),
+              if (_step == 0)
+                Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Customer Registration',
+                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Enter your details to receive a 6-digit verification code.',
+                        style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                      ),
+                      const SizedBox(height: 18),
+                      TextFormField(
+                        controller: _nameController,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: InputDecoration(
+                          labelText: 'Full Name',
+                          prefixIcon: const Icon(Icons.person_outline),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FAFC),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        validator: (v) => (v == null || v.trim().isEmpty)
+                            ? 'Please enter your full name.'
+                            : null,
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _phoneController,
+                        keyboardType: TextInputType.phone,
+                        decoration: InputDecoration(
+                          labelText: 'Mobile Number (09XXXXXXXXX)',
+                          prefixIcon: const Icon(Icons.phone_outlined),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FAFC),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        validator: _validatePhoneNumber,
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _emailController,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: InputDecoration(
+                          labelText: 'Email Address',
+                          prefixIcon: const Icon(Icons.email_outlined),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FAFC),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        validator: (v) => InputValidators.email(v),
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _passwordController,
+                        obscureText: _obscurePassword,
+                        decoration: InputDecoration(
+                          labelText: 'Password',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FAFC),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              _obscurePassword
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                            onPressed: () => setState(
+                                  () => _obscurePassword = !_obscurePassword,
+                            ),
+                          ),
+                        ),
+                        validator: (v) => InputValidators.password(v),
+                      ),
+                      if (_passwordController.text.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Password Requirements:',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              _buildRequirementChip(
+                                'At least 8 characters long',
+                                _hasMinLength,
+                              ),
+                              _buildRequirementChip(
+                                'Contains uppercase letter (A-Z)',
+                                _hasUppercase,
+                              ),
+                              _buildRequirementChip(
+                                'Contains lowercase letter (a-z)',
+                                _hasLowercase,
+                              ),
+                              _buildRequirementChip(
+                                'Contains a number (0-9)',
+                                _hasNumber,
+                              ),
+                              _buildRequirementChip(
+                                'Contains a special character (!@#\$%)',
+                                _hasSpecialChar,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _confirmController,
+                        obscureText: _obscureConfirmPassword,
+                        decoration: InputDecoration(
+                          labelText: 'Confirm Password',
+                          prefixIcon: const Icon(Icons.lock_outline),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FAFC),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              _obscureConfirmPassword
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                            onPressed: () => setState(
+                                  () => _obscureConfirmPassword =
+                              !_obscureConfirmPassword,
+                            ),
+                          ),
+                        ),
+                        validator: (v) => v != _passwordController.text
+                            ? 'Passwords do not match.'
+                            : null,
+                      ),
+                      const SizedBox(height: 20),
+                      SizedBox(
+                        height: 52,
+                        child: ElevatedButton(
+                          style: _buttonStyle,
+                          onPressed: _isLoading ? null : _nextFromAccount,
+                          child: _loadingOr('SEND VERIFICATION CODE'),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (_step == 1) ...[
+                const Icon(Icons.mark_email_read_outlined, size: 54, color: _primary),
                 const SizedBox(height: 12),
                 Text(
-                  titles[_step],
+                  'We sent a 6-digit OTP to ${_emailController.text.trim().toLowerCase()}.',
                   textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: const Color(0xFF0F172A),
+                  style: const TextStyle(fontSize: 14, color: Color(0xFF475569)),
+                ),
+                const SizedBox(height: 18),
+                TextField(
+                  controller: _codeController,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  maxLength: 6,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  style: const TextStyle(
+                    fontSize: 30,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 12,
                   ),
+                  decoration: const InputDecoration(
+                    counterText: '',
+                    hintText: '------',
+                    filled: true,
+                    fillColor: Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(12)),
+                    ),
+                  ),
+                  onSubmitted: (_) => _verifySignupOtp(),
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  height: 52,
+                  child: ElevatedButton(
+                    style: _buttonStyle,
+                    onPressed: _isLoading ? null : _verifySignupOtp,
+                    child: _loadingOr('VERIFY CODE'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    TextButton(
+                      onPressed: (_cooldown > 0 || _isLoading) ? null : _resendCode,
+                      child: Text(
+                        _cooldown > 0 ? 'Resend in ${_cooldown}s' : 'Resend OTP',
+                      ),
+                    ),
+                    const Text('•', style: TextStyle(color: Color(0xFF94A3B8))),
+                    TextButton(
+                      onPressed: _isLoading
+                          ? null
+                          : () {
+                        _cooldownTimer?.cancel();
+                        setState(() {
+                          _cooldown = 0;
+                          _errorMessage = null;
+                          _step = 0;
+                        });
+                      },
+                      child: const Text('Edit Details'),
+                    ),
+                  ],
+                ),
+              ] else if (_step == 2) ...[
+                const Text(
+                  'Valid ID Verification',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  subtitles[_step],
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(color: const Color(0xFF64748B)),
+                const Text(
+                  'Select your ID type and upload a clear photo of your valid ID.',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
                 ),
-                const SizedBox(height: 24),
-                if (_step == 0) _accountStep(),
-                if (_step == 1) _emailStep(),
-                if (_step == 2) _idStep(),
-                const SizedBox(height: 14),
-                if (_step == 0)
-                  TextButton(
-                    onPressed: _isLoading ? null : () => Navigator.pop(context),
-                    child: const Text('Already have an account? Log in'),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  initialValue: _idType,
+                  decoration: InputDecoration(
+                    labelText: 'Valid ID Type',
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
+                  items: _idTypes
+                      .map((type) => DropdownMenuItem(value: type, child: Text(type)))
+                      .toList(),
+                  onChanged: _isLoading
+                      ? null
+                      : (val) {
+                    if (val != null) setState(() => _idType = val);
+                  },
+                ),
+                const SizedBox(height: 16),
+                _buildIdPickerCard(),
+                Row(
+                  children: [
+                    Checkbox(
+                      value: _acceptedTerms,
+                      activeColor: _primary,
+                      onChanged: _isLoading
+                          ? null
+                          : (val) => setState(() => _acceptedTerms = val ?? false),
+                    ),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: _isLoading ? null : _showTermsDialog,
+                        child: const Text.rich(
+                          TextSpan(
+                            text: 'I agree to the ',
+                            style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+                            children: [
+                              TextSpan(
+                                text: 'Terms and Conditions',
+                                style: TextStyle(
+                                  color: _primary,
+                                  fontWeight: FontWeight.bold,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  height: 52,
+                  child: ElevatedButton(
+                    style: _buttonStyle,
+                    onPressed: _isLoading ? null : _submitRegistration,
+                    child: _loadingOr('COMPLETE REGISTRATION'),
+                  ),
+                ),
               ],
-            ),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 14),
+                Text(
+                  _errorMessage!,
+                  style: const TextStyle(
+                    color: Colors.red,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+              const SizedBox(height: 18),
+              Center(
+                child: TextButton(
+                  onPressed: _isLoading ? null : () => Navigator.pop(context),
+                  child: const Text(
+                    'Already have an account? Log In',
+                    style: TextStyle(color: _primary, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

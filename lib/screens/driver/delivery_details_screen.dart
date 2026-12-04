@@ -33,16 +33,38 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
   final ImagePicker _picker = ImagePicker();
   XFile? _proof;
   String _driverName = 'Driver';
+  late double _tierFeePerGallon;
 
   @override
   void initState() {
     super.initState();
+    _tierFeePerGallon = _computeInitialTierFee();
     _loadDriverName();
+    _refreshTierFee();
     if (widget.autoStartDelivered) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _startMarkDelivered();
       });
     }
+  }
+
+  double _computeInitialTierFee() {
+    final details = calculateDeliveryFeeDetails(
+      lat: null,
+      lng: null,
+      areaOrAddress: _stop.addressLine,
+    );
+    return details.fee > 0
+        ? details.fee
+        : DeliveryFeeService.currentRates.baseTier;
+  }
+
+  Future<void> _refreshTierFee() async {
+    await DeliveryFeeService.fetchTiers();
+    if (!mounted) return;
+    setState(() {
+      _tierFeePerGallon = _computeInitialTierFee();
+    });
   }
 
   Future<void> _loadDriverName() async {
@@ -72,7 +94,9 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
   }
 
   String _gallonLabel(num qty) {
-    final formatted = qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toStringAsFixed(1);
+    final formatted = qty == qty.roundToDouble()
+        ? qty.toInt().toString()
+        : qty.toStringAsFixed(1);
     return '$formatted ${qty == 1 ? 'Gallon' : 'Gallons'}';
   }
 
@@ -89,14 +113,18 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
       } catch (e) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Couldn't open the camera. Allow camera access and try again. ($e)")),
+          SnackBar(
+              content: Text(
+                  "Couldn't open the camera. Allow camera access and try again. ($e)")),
         );
         return;
       }
       if (!mounted) return;
       if (photo == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('A proof-of-delivery photo is required to mark this order delivered.')),
+          const SnackBar(
+              content: Text(
+                  'A proof-of-delivery photo is required to mark this order delivered.')),
         );
         return;
       }
@@ -112,8 +140,12 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
             child: Image.memory(bytes, fit: BoxFit.cover),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Retake')),
-            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Use photo')),
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Retake')),
+            FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Use photo')),
           ],
         ),
       );
@@ -130,11 +162,15 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     if (photo == null) return null;
     try {
       final bytes = await photo.readAsBytes();
-      final path = 'order_${_stop.id}/${DateTime.now().millisecondsSinceEpoch}.jpg';
-      await Supabase.instance.client.storage.from('delivery-proofs').uploadBinary(
+      final path =
+          'order_${_stop.id}/${DateTime.now().millisecondsSinceEpoch}.jpg';
+      await Supabase.instance.client.storage
+          .from('delivery-proofs')
+          .uploadBinary(
         path,
         bytes,
-        fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: false),
+        fileOptions:
+        const FileOptions(contentType: 'image/jpeg', upsert: false),
       );
       return path;
     } catch (e) {
@@ -144,13 +180,15 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
   }
 
   Future<void> _openCompleteDeliveryForm() async {
-    final gallonsController = TextEditingController(text: _stop.gallons.toString());
+    final gallonsController =
+    TextEditingController(text: _stop.gallons.toString());
     const waterType = 'purified';
     String orderType = _stop.orderType;
     final priceController = TextEditingController(
       text: pricePerGallonFor(waterType).toStringAsFixed(2),
     );
-    final deliveryFee = await DeliveryFeeService.fetch();
+    await DeliveryFeeService.fetchTiers();
+    final deliveryFee = _tierFeePerGallon;
     if (!mounted) return;
 
     await showModalBottomSheet<void>(
@@ -161,8 +199,10 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
       ),
       builder: (sheetContext) => StatefulBuilder(
         builder: (sheetContext, setSheetState) {
-          final g = double.tryParse(gallonsController.text.trim()) ?? _stop.gallons.toDouble();
-          final pr = double.tryParse(priceController.text.trim()) ?? pricePerGallonFor(waterType);
+          final g = double.tryParse(gallonsController.text.trim()) ??
+              _stop.gallons.toDouble();
+          final pr = double.tryParse(priceController.text.trim()) ??
+              pricePerGallonFor(waterType);
           final feeTotal = g * deliveryFee;
           final total = g * (pr + deliveryFee);
 
@@ -178,27 +218,37 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('Complete delivery', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                  const Text('Complete delivery',
+                      style:
+                      TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
                   const Text(
                     'Quantity and price are locked to the order.',
                     style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                   ),
                   const SizedBox(height: 16),
-                  const Text('Water type: Purified', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  const Text('Water type: Purified',
+                      style:
+                      TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                   const SizedBox(height: 12),
-                  const Text('Order type', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  const Text('Order type',
+                      style:
+                      TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                   const SizedBox(height: 6),
                   SegmentedButton<String>(
                     segments: const [
                       ButtonSegment(value: 'refill', label: Text('Refill')),
-                      ButtonSegment(value: 'exchange', label: Text('Exchange')),
+                      ButtonSegment(
+                          value: 'exchange', label: Text('Exchange')),
                     ],
                     selected: {orderType},
-                    onSelectionChanged: (v) => setSheetState(() => orderType = v.first),
+                    onSelectionChanged: (v) =>
+                        setSheetState(() => orderType = v.first),
                   ),
                   const SizedBox(height: 16),
-                  const Text('Location / Area', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  const Text('Location / Area',
+                      style:
+                      TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                   const SizedBox(height: 4),
                   Text(_stop.addressLine),
                   const SizedBox(height: 16),
@@ -252,7 +302,8 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                             ),
                             Text(
                               '₱${feeTotal.toStringAsFixed(2)}',
-                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                              style: const TextStyle(
+                                  fontSize: 12.5, fontWeight: FontWeight.w700),
                             ),
                           ],
                         ),
@@ -260,10 +311,15 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text('Total to collect', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+                            const Text('Total to collect',
+                                style: TextStyle(
+                                    fontSize: 14, fontWeight: FontWeight.w800)),
                             Text(
                               '₱${total.toStringAsFixed(2)}',
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF15803D)),
+                              style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF15803D)),
                             ),
                           ],
                         ),
@@ -272,19 +328,24 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                   ),
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
                     decoration: BoxDecoration(
                       color: const Color(0xFFDCFCE7),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: const Row(
                       children: [
-                        Icon(Icons.payments_outlined, color: Color(0xFF15803D), size: 18),
+                        Icon(Icons.payments_outlined,
+                            color: Color(0xFF15803D), size: 18),
                         SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'Cash payment on delivery (paid in full)',
-                            style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF15803D), fontSize: 12.5),
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF15803D),
+                                fontSize: 12.5),
                           ),
                         ),
                       ],
@@ -332,7 +393,9 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Couldn't upload the proof photo. Check your connection and try again.")),
+        const SnackBar(
+            content: Text(
+                "Couldn't upload the proof photo. Check your connection and try again.")),
       );
       return;
     }
@@ -349,7 +412,8 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     setState(() => _saving = false);
 
     if (!result.ok) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to record: ${result.error}')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to record: ${result.error}')));
       return;
     }
 
@@ -392,7 +456,9 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
 
     if (result.forecastSyncFailed && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Delivery saved, but today's forecast total couldn't be updated.")),
+        const SnackBar(
+            content: Text(
+                "Delivery saved, but today's forecast total couldn't be updated.")),
       );
     }
 
@@ -433,9 +499,11 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+          Text(label,
+              style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
           const SizedBox(height: 2),
-          Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+          Text(value,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
         ],
       ),
     );
@@ -447,7 +515,8 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Cancel Delivery?', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
+        title: const Text('Cancel Delivery?',
+            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -470,12 +539,15 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Go Back', style: TextStyle(color: Colors.black54)),
+            child:
+            const Text('Go Back', style: TextStyle(color: Colors.black54)),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.red, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Confirm Cancel', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: const Text('Confirm Cancel',
+                style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -496,7 +568,9 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(backgroundColor: Colors.red, content: Text('Delivery marked as Canceled.')),
+            const SnackBar(
+                backgroundColor: Colors.red,
+                content: Text('Delivery marked as Canceled.')),
           );
           Navigator.pop(context);
         }
@@ -517,7 +591,7 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
     final requested = _stop.requestedAt;
     final phone = _stop.phone;
     final unitPrice = pricePerGallonFor(_stop.waterType);
-    const feePerGal = 5.0;
+    final feePerGal = _tierFeePerGallon;
     final totalAmount = _stop.gallons * (unitPrice + feePerGal);
 
     return Theme(
@@ -529,8 +603,10 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
           actions: [
             IconButton(
               tooltip: 'Report a problem with this delivery',
-              icon: const Icon(Icons.warning_amber_rounded, color: Colors.amberAccent),
-              onPressed: () => showEmergencyReportSheet(context, deliveryRequestId: widget.stop.id),
+              icon: const Icon(Icons.warning_amber_rounded,
+                  color: Colors.amberAccent),
+              onPressed: () => showEmergencyReportSheet(context,
+                  deliveryRequestId: widget.stop.id),
             ),
           ],
         ),
@@ -550,9 +626,15 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(_stop.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                                Text(_stop.name,
+                                    style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700)),
                                 const SizedBox(height: 2),
-                                Text(_stop.addressLine, style: const TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                                Text(_stop.addressLine,
+                                    style: const TextStyle(
+                                        color: AppColors.textMuted,
+                                        fontSize: 13)),
                               ],
                             ),
                           ),
@@ -563,7 +645,9 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Order Details', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                          const Text('Order Details',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 16)),
                           _detailRow('Gallons', _gallonLabel(_stop.gallons)),
                           _detailRow(
                             'Water',
@@ -571,9 +655,11 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                                 '${_stop.orderType == 'exchange' ? 'Exchange Container' : 'Refill Container'}',
                           ),
                           if (requested != null)
-                            _detailRow('Ordered On', '${formatLongDate(requested)} - ${formatTime12(requested)}'),
+                            _detailRow('Ordered On',
+                                '${formatLongDate(requested)} - ${formatTime12(requested)}'),
                           _detailRow('Location / Area', _stop.addressLine),
-                          _detailRow('Total Amount to Pay', '₱${totalAmount.toStringAsFixed(2)}'),
+                          _detailRow('Total Amount to Pay',
+                              '₱${totalAmount.toStringAsFixed(2)}'),
                         ],
                       ),
                     ),
@@ -584,7 +670,9 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                             await Clipboard.setData(ClipboardData(text: phone));
                             if (!context.mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Number copied - paste it in your phone app.')),
+                              const SnackBar(
+                                  content: Text(
+                                      'Number copied - paste it in your phone app.')),
                             );
                           },
                           child: Row(
@@ -593,9 +681,12 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Text('Customer Contact', style: TextStyle(fontWeight: FontWeight.w700)),
+                                    const Text('Customer Contact',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.w700)),
                                     const SizedBox(height: 8),
-                                    Text(phone, style: const TextStyle(fontSize: 15)),
+                                    Text(phone,
+                                        style: const TextStyle(fontSize: 15)),
                                   ],
                                 ),
                               ),
@@ -616,14 +707,18 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                         height: 52,
                         child: OutlinedButton.icon(
                           onPressed: _saving ? null : _cancelDelivery,
-                          icon: const Icon(Icons.cancel_outlined, color: Colors.red),
+                          icon: const Icon(Icons.cancel_outlined,
+                              color: Colors.red),
                           label: const Text(
                             'Cancel Delivery',
-                            style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+                            style: TextStyle(
+                                color: Colors.red, fontWeight: FontWeight.bold),
                           ),
                           style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: Colors.red, width: 1.5),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            side:
+                            const BorderSide(color: Colors.red, width: 1.5),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
                           ),
                         ),
                       ),
@@ -637,10 +732,14 @@ class _DeliveryDetailsScreenState extends State<DeliveryDetailsScreen> {
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.primary,
                             foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
                           ),
-                          icon: const Icon(Icons.photo_camera_outlined, size: 20),
-                          label: const Text('Delivered', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                          icon: const Icon(Icons.photo_camera_outlined,
+                              size: 20),
+                          label: const Text('Delivered',
+                              style: TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.w700)),
                         ),
                       ),
                     ),

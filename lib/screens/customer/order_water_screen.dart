@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../services/delivery_fee_service.dart';
 import '../../widgets/announcement_banner.dart';
 import '../../widgets/water_ripple_scaffold.dart';
 import '../../widgets/watery_button.dart';
@@ -39,15 +40,14 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
   double? _selectedLat;
   double? _selectedLng;
 
-  // Computed once per address change instead of on every read.
   late _FeeInfo _feeInfo;
 
   double get _pricePerGallon => pricePerGallonFor(_waterType);
 
-  // Formula: base fee + (gallon quantity * range-based per-gallon fee)
+  // Formula: quantity * per-gallon distance tier fee (5, 10, or 15)
   double get _deliveryFee {
     if (_feeInfo.isOutOfCoverage) return 0.0;
-    return baseDeliveryFee + (_gallons * _feeInfo.fee);
+    return _gallons * _feeInfo.fee;
   }
 
   double get _subtotal => _gallons * _pricePerGallon;
@@ -63,10 +63,17 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
   void initState() {
     super.initState();
     _feeInfo = _computeFee();
-    _loadLatestAddress();
+    _initScreenData();
   }
 
-  /// Applies a saved address (from the DB or the picker) and refreshes the fee.
+  Future<void> _initScreenData() async {
+    await DeliveryFeeService.fetchTiers();
+    if (mounted) {
+      setState(() => _feeInfo = _computeFee());
+    }
+    await _loadLatestAddress();
+  }
+
   void _applyAddress(Map<String, dynamic> addr, {String fallbackLabel = 'Home'}) {
     setState(() {
       _selectedAddressId = addr['id'];
@@ -79,7 +86,6 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
     });
   }
 
-  /// Pre-selects the most recently added saved address.
   Future<void> _loadLatestAddress() async {
     try {
       final userId = Supabase.instance.client.auth.currentUser?.id;
@@ -197,8 +203,14 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
               'Order Type:',
               _orderType == 'exchange' ? 'Exchange Container' : 'Refill Container',
             ),
-            _summaryRow('Subtotal:', '₱${_subtotal.toStringAsFixed(2)}'),
-            _summaryRow('Delivery Fee:', '₱${_deliveryFee.toStringAsFixed(2)}'),
+            _summaryRow(
+              'Subtotal ($_gallons × ₱${_pricePerGallon.toStringAsFixed(0)}):',
+              '₱${_subtotal.toStringAsFixed(2)}',
+            ),
+            _summaryRow(
+              'Delivery Fee ($_gallons × ₱${feeInfo.fee.toStringAsFixed(0)}):',
+              '₱${_deliveryFee.toStringAsFixed(2)}',
+            ),
             const Divider(height: 16),
             _summaryRow(
               'Total Price:',
@@ -267,8 +279,6 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
       final user = Supabase.instance.client.auth.currentUser;
       final userId = user?.id;
 
-      // Best-effort customer name from the auth profile. Adjust the keys to
-      // match what your sign-up flow stores in user metadata.
       final meta = user?.userMetadata;
       final customerName =
       (meta?['full_name'] ?? meta?['name'] ?? meta?['display_name']) as String?;
@@ -292,8 +302,6 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
           .single();
 
       if (mounted) {
-        // Replace this screen so Back from the success/history screens can
-        // never return to a filled-in form and place the same order twice.
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
@@ -517,7 +525,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                                 style: TextStyle(fontSize: 15, color: AppColors.textMuted),
                               ),
                               Text(
-                                '${feeInfo.label} • ₱${baseDeliveryFee.toStringAsFixed(0)} + ($_gallons × ₱${feeInfo.fee.toStringAsFixed(2)})',
+                                '${feeInfo.label} • $_gallons × ₱${feeInfo.fee.toStringAsFixed(2)}/gal',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: feeInfo.isOutOfCoverage

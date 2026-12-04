@@ -3,18 +3,15 @@ import '../services/delivery_fee_service.dart';
 
 const double stationLat = 7.6800;
 const double stationLng = 122.4800;
-const double maxDeliveryDistanceKm = 51.0; // confirm: 31 or 51?
-
-/// Flat fee added to every delivery, on top of the per-gallon tier fee.
-const double baseDeliveryFee = 20.0;
+const double defaultMaxDeliveryDistanceKm = 60.0;
 
 double pricePerGallonFor(String waterType) {
   switch (waterType) {
     case 'mineral':
-      return 30.0;
+      return 20.0;
     case 'purified':
     default:
-      return 25.0;
+      return 20.0;
   }
 }
 
@@ -30,16 +27,20 @@ String? coverageError,
   required double? lng,
   required String areaOrAddress,
 }) {
-  final rates = DeliveryFeeService.currentRates;
-  String note(double fee) =>
-      '₱${fee.toStringAsFixed(2)}/gal + ₱${baseDeliveryFee.toStringAsFixed(2)} base';
+  final tiers = DeliveryFeeService.currentTiers.isNotEmpty
+      ? DeliveryFeeService.currentTiers
+      : DeliveryFeeService.defaultTiers;
+
+  final maxKm = tiers.map((t) => t.maxKm).reduce((a, b) => a > b ? a : b);
+  String note(double fee) => '₱${fee.toStringAsFixed(2)}/gal';
 
   if (lat == null || lng == null) {
+    final firstTier = tiers.first;
     return (
-    fee: rates.baseTier,
+    fee: firstTier.feePerGallon,
     distanceKm: 0.0,
-    label: 'Tungawan Town Center / Libertad (0 - 3.5 km)',
-    note: note(rates.baseTier),
+    label: firstTier.name,
+    note: note(firstTier.feePerGallon),
     isOutOfCoverage: false,
     coverageError: null,
     );
@@ -48,9 +49,9 @@ String? coverageError,
   final distanceKm =
       Geolocator.distanceBetween(stationLat, stationLng, lat, lng) / 1000.0;
   final km = distanceKm.toStringAsFixed(1);
-  final limit = maxDeliveryDistanceKm.toStringAsFixed(1);
+  final limit = maxKm.toStringAsFixed(1);
 
-  if (distanceKm > maxDeliveryDistanceKm) {
+  if (distanceKm > maxKm) {
     return (
     fee: 0.0,
     distanceKm: distanceKm,
@@ -62,32 +63,17 @@ String? coverageError,
     );
   }
 
-  if (distanceKm <= 3.5) {
-    return (
-    fee: rates.baseTier,
-    distanceKm: distanceKm,
-    label: 'Tungawan Town Center / Libertad ($km km)',
-    note: note(rates.baseTier),
-    isOutOfCoverage: false,
-    coverageError: null,
-    );
-  } else if (distanceKm <= 18.7) {
-    return (
-    fee: rates.rtLimTier,
-    distanceKm: distanceKm,
-    label: 'Near Barangays / RT Lim Route ($km km)',
-    note: note(rates.rtLimTier),
-    isOutOfCoverage: false,
-    coverageError: null,
-    );
-  } else {
-    return (
-    fee: rates.ipilTier,
-    distanceKm: distanceKm,
-    label: 'Ipil Town Proper Route ($km km)',
-    note: note(rates.ipilTier),
-    isOutOfCoverage: false,
-    coverageError: null,
-    );
-  }
+  final matchedTier = tiers.firstWhere(
+        (t) => distanceKm <= t.maxKm,
+    orElse: () => tiers.last,
+  );
+
+  return (
+  fee: matchedTier.feePerGallon,
+  distanceKm: distanceKm,
+  label: '${matchedTier.name} ($km km)',
+  note: note(matchedTier.feePerGallon),
+  isOutOfCoverage: false,
+  coverageError: null,
+  );
 }

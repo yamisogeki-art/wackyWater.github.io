@@ -30,7 +30,8 @@ class TransactionRecordScreen extends StatefulWidget {
   });
 
   @override
-  State<TransactionRecordScreen> createState() => _TransactionRecordScreenState();
+  State<TransactionRecordScreen> createState() =>
+      _TransactionRecordScreenState();
 }
 
 class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
@@ -70,6 +71,7 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
   @override
   void initState() {
     super.initState();
+    DeliveryFeeService.fetchTiers();
     if (widget.stop != null) {
       DeliveryFeeService.fetch().then((v) {
         if (mounted) setState(() => _deliveryFee = v);
@@ -77,7 +79,8 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
     }
 
     final name = widget.customerName ?? widget.stop?.name ?? '';
-    final loc = widget.location ?? widget.stop?.addressLine ?? serviceableAreas.first;
+    final loc =
+        widget.location ?? widget.stop?.addressLine ?? serviceableAreas.first;
     _userNameController = TextEditingController(text: name);
     if (serviceableAreas.contains(loc)) {
       _selectedArea = loc;
@@ -109,20 +112,23 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
   double _deliveryFeeForArea(String area) {
     final lower = area.toLowerCase();
     if (lower.contains('ipil')) {
-      return 15.0; // 18.71 - 31.0 km tier
+      return 15.0; // Zone 3 (30.01–60 km) tier
     }
     if (lower.contains('rt lim') || lower.contains('barangay')) {
-      return 10.0; // 3.51 - 18.7 km tier
+      return 10.0; // Zone 2 (10.01–30 km) tier
     }
-    return 5.0; // Tungawan Town Center / Libertad (0 - 3.5 km) tier
+    return 5.0; // Zone 1 (0–10 km) tier
   }
 
   double get _pricePerGallon => pricePerGallonFor(_waterType);
   double get _feeForThisSale =>
       _deliveryFee > 0 ? _deliveryFee : _deliveryFeeForArea(_selectedArea);
+
+  // Formula: (quantity * pricePerGallon) + (quantity * feePerGallon)
   double get _totalPrice {
+    if (_quantity <= 0) return 0.0;
     final waterSubtotal = _quantity * _pricePerGallon;
-    final deliveryCharge = _quantity > 0 ? 20.0 + (_quantity * _feeForThisSale) : 0.0;
+    final deliveryCharge = _quantity * _feeForThisSale;
     return waterSubtotal + deliveryCharge;
   }
 
@@ -213,7 +219,8 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
           height: 36,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+            border:
+            Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
           ),
           child: Icon(icon, color: AppColors.primary, size: 20),
         ),
@@ -238,9 +245,9 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Customer Type Badge (Walk-in only)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
                   color: const Color(0xFFFEF3C7),
                   borderRadius: BorderRadius.circular(8),
@@ -248,7 +255,8 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                 ),
                 child: const Row(
                   children: [
-                    Icon(Icons.directions_walk, color: Color(0xFFB45309), size: 18),
+                    Icon(Icons.directions_walk,
+                        color: Color(0xFFB45309), size: 18),
                     SizedBox(width: 8),
                     Text(
                       'Customer Type: Walk-in Sale',
@@ -262,11 +270,12 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-
-              // Customer Name
               const Text(
                 'Customer Name',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF64748B)),
+                style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: Color(0xFF64748B)),
               ),
               const SizedBox(height: 6),
               TextField(
@@ -276,30 +285,37 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                 decoration: InputDecoration(
                   hintText: 'Customer name (optional e.g. Store A)',
                   counterText: '',
-                  prefixIcon: const Icon(Icons.person_outline, color: AppColors.primary),
+                  prefixIcon:
+                  const Icon(Icons.person_outline, color: AppColors.primary),
                   filled: true,
                   fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12)),
                 ),
               ),
               const SizedBox(height: 16),
-
-              // Select Location Dropdown Picker
               const Text(
                 'Select Location',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF64748B)),
+                style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: Color(0xFF64748B)),
               ),
               const SizedBox(height: 6),
               DropdownButtonFormField<String>(
                 initialValue: _selectedArea,
                 isExpanded: true,
                 decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.location_on_outlined, color: AppColors.primary),
+                  prefixIcon: const Icon(Icons.location_on_outlined,
+                      color: AppColors.primary),
                   filled: true,
                   fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12)),
                 ),
                 items: serviceableAreas
                     .map((area) => DropdownMenuItem(
@@ -312,8 +328,6 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                 },
               ),
               const SizedBox(height: 16),
-
-              // Water Type & Order Type
               Row(
                 children: [
                   Expanded(
@@ -322,12 +336,16 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                       children: [
                         const Text(
                           'Water Type',
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF64748B)),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: Color(0xFF64748B)),
                         ),
                         const SizedBox(height: 6),
                         Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 15),
                           decoration: BoxDecoration(
                             color: const Color(0xFFF1F5F9),
                             borderRadius: BorderRadius.circular(12),
@@ -348,7 +366,10 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                       children: [
                         const Text(
                           'Order Type',
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF64748B)),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: Color(0xFF64748B)),
                         ),
                         const SizedBox(height: 6),
                         DropdownButtonFormField<String>(
@@ -357,12 +378,20 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                           decoration: InputDecoration(
                             filled: true,
                             fillColor: Colors.white,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 12),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12)),
                           ),
                           items: const [
-                            DropdownMenuItem(value: 'refill', child: Text('Refill', overflow: TextOverflow.ellipsis)),
-                            DropdownMenuItem(value: 'exchange', child: Text('Exchange', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(
+                                value: 'refill',
+                                child: Text('Refill',
+                                    overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(
+                                value: 'exchange',
+                                child: Text('Exchange',
+                                    overflow: TextOverflow.ellipsis)),
                           ],
                           onChanged: (val) {
                             if (val != null) setState(() => _orderType = val);
@@ -374,11 +403,12 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-
-              // Quantity Counter
               const Text(
                 'Quantity (Gallons)',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF64748B)),
+                style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: Color(0xFF64748B)),
               ),
               const SizedBox(height: 6),
               Container(
@@ -406,7 +436,8 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                           ),
                           Text(
                             'Purified Water (${_orderType == 'exchange' ? 'Exchange' : 'Refill'})',
-                            style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                            style: const TextStyle(
+                                fontSize: 12, color: Color(0xFF94A3B8)),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ],
@@ -416,13 +447,15 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         _quantityButton(Icons.remove, () {
-                          setState(() => _quantity = _quantity > 1 ? _quantity - 1 : 1);
+                          setState(() =>
+                          _quantity = _quantity > 1 ? _quantity - 1 : 1);
                         }),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                           child: Text(
                             '$_quantity',
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                            style: const TextStyle(
+                                fontSize: 18, fontWeight: FontWeight.bold),
                           ),
                         ),
                         _quantityButton(Icons.add, () {
@@ -434,8 +467,6 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-
-              // Price Breakdown
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -448,10 +479,14 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Price Per Gallon:', style: TextStyle(fontSize: 13, color: Color(0xFF1E40AF))),
+                        const Text('Price Per Gallon:',
+                            style: TextStyle(
+                                fontSize: 13, color: Color(0xFF1E40AF))),
                         Text(
                           '₱${_pricePerGallon.toStringAsFixed(2)}',
-                          style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF1E40AF)),
                         ),
                       ],
                     ),
@@ -459,21 +494,14 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Delivery Fee Per Gallon:', style: TextStyle(fontSize: 13, color: Color(0xFF1E40AF))),
+                        const Text('Delivery Fee Per Gallon:',
+                            style: TextStyle(
+                                fontSize: 13, color: Color(0xFF1E40AF))),
                         Text(
                           '₱${_feeForThisSale.toStringAsFixed(2)}',
-                          style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    const Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text('Base Delivery Fee:', style: TextStyle(fontSize: 13, color: Color(0xFF1E40AF))),
-                        Text(
-                          '₱20.00',
-                          style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF1E40AF)),
                         ),
                       ],
                     ),
@@ -485,11 +513,17 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                       children: [
                         const Text(
                           'Total Amount Paid:',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A)),
+                          style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF1E3A8A)),
                         ),
                         Text(
                           '₱${_totalPrice.toStringAsFixed(2)}',
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF1E3A8A)),
+                          style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF1E3A8A)),
                         ),
                       ],
                     ),
@@ -497,21 +531,25 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-
-              // Proof of Delivery (Camera Only)
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
                     'Proof of Delivery (Camera Photo)',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF64748B)),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        color: Color(0xFF64748B)),
                   ),
                   if (_proofPhoto != null)
                     TextButton(
                       onPressed: () => setState(() => _proofPhoto = null),
                       child: const Text(
                         'Remove Photo',
-                        style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold, fontSize: 12),
+                        style: TextStyle(
+                            color: Colors.red,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12),
                       ),
                     ),
                 ],
@@ -523,7 +561,8 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
+                  border: Border.all(
+                      color: const Color(0xFFCBD5E1), width: 1.5),
                 ),
                 child: _proofPhoto != null
                     ? ClipRRect(
@@ -540,9 +579,11 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                         right: 8,
                         top: 8,
                         child: CircleAvatar(
-                          backgroundColor: Colors.black.withValues(alpha: 0.6),
+                          backgroundColor:
+                          Colors.black.withValues(alpha: 0.6),
                           child: IconButton(
-                            icon: const Icon(Icons.refresh, color: Colors.white, size: 20),
+                            icon: const Icon(Icons.refresh,
+                                color: Colors.white, size: 20),
                             onPressed: _takeProofPhoto,
                             tooltip: 'Retake Photo',
                           ),
@@ -554,33 +595,38 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                     : Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.camera_alt_outlined, size: 36, color: Color(0xFF94A3B8)),
+                    const Icon(Icons.camera_alt_outlined,
+                        size: 36, color: Color(0xFF94A3B8)),
                     const SizedBox(height: 8),
                     const Text(
                       'Capture Photo Proof of Delivery',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF64748B)),
                     ),
                     const SizedBox(height: 12),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
                         foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 20, vertical: 10),
                       ),
                       onPressed: _takeProofPhoto,
                       icon: const Icon(Icons.camera_alt, size: 18),
                       label: const Text(
                         'Open Camera',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 13),
                       ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 24),
-
-              // SUBMIT BUTTON
               SizedBox(
                 width: double.infinity,
                 height: 52,
@@ -590,17 +636,22 @@ class _TransactionRecordScreenState extends State<TransactionRecordScreen> {
                     backgroundColor: AppColors.primary,
                     foregroundColor: Colors.white,
                     elevation: 2,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
                   child: _isSubmitting
                       ? const SizedBox(
                     width: 22,
                     height: 22,
-                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+                    child: CircularProgressIndicator(
+                        color: Colors.white, strokeWidth: 2.5),
                   )
                       : const Text(
                     'SAVE TRANSACTION RECORD',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 0.5),
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5),
                   ),
                 ),
               ),

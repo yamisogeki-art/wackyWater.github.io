@@ -9,10 +9,6 @@ import '../../utils/validators.dart';
 import '../../widgets/water_ripple_scaffold.dart';
 import '../../widgets/brand_header.dart';
 
-/// Forgot Password flow:
-/// 1. Enter email -> server sends a 6-digit code (never reveals if the email exists).
-/// 2. Enter OTP code -> server verifies it and returns a token.
-/// 3. Set new password -> reset-password function updates it.
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
 
@@ -21,7 +17,9 @@ class ForgotPasswordScreen extends StatefulWidget {
 }
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
-  final _formKey = GlobalKey<FormState>();
+  final _emailFormKey = GlobalKey<FormState>();
+  final _passwordFormKey = GlobalKey<FormState>();
+
   final _emailController = TextEditingController();
   final _otpController = TextEditingController();
   final _newPasswordController = TextEditingController();
@@ -32,7 +30,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   bool _obscureNewPassword = true;
   bool _obscureConfirmPassword = true;
   String? _errorMessage;
-  String? _emailToken; // proof of OTP verification
+  String? _emailToken;
   int _cooldown = 0;
   Timer? _cooldownTimer;
 
@@ -47,15 +45,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   @override
   void dispose() {
     _cooldownTimer?.cancel();
+    _newPasswordController.removeListener(_onPasswordChanged);
     _emailController.dispose();
     _otpController.dispose();
-    _newPasswordController.removeListener(_onPasswordChanged);
     _newPasswordController.dispose();
     _confirmPasswordController.dispose();
     super.dispose();
   }
 
-  // Password strength helpers
   bool get _hasMinLength => _newPasswordController.text.length >= 8;
   bool get _hasUppercase => _newPasswordController.text.contains(RegExp(r'[A-Z]'));
   bool get _hasLowercase => _newPasswordController.text.contains(RegExp(r'[a-z]'));
@@ -97,18 +94,18 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     if (parsed is Map && parsed['error'] != null) {
       return parsed['error'].toString();
     }
-    if (parsed is String && parsed.trim().isNotEmpty && !parsed.trim().startsWith('{')) {
+    if (parsed is String &&
+        parsed.trim().isNotEmpty &&
+        !parsed.trim().startsWith('{')) {
       return parsed.trim();
     }
     return fallback;
   }
 
-  // Step 1: Send OTP (the server never reveals whether the email is registered)
   Future<void> _sendOtp() async {
-    if (_step == 0 && !(_formKey.currentState?.validate() ?? false)) return;
+    if (_step == 0 && !(_emailFormKey.currentState?.validate() ?? false)) return;
 
     final email = _emailController.text.trim().toLowerCase();
-
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -126,7 +123,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       }
 
       _otpController.clear();
-      _startCooldown(60);
+      _startCooldown(result.waitSeconds ?? 60);
       setState(() => _step = 1);
     } catch (e) {
       debugPrint('sendOtp failed: $e');
@@ -138,7 +135,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     }
   }
 
-  // Step 2: Verify 6-digit OTP code
   Future<void> _verifyOtp() async {
     final code = _otpController.text.trim();
     if (code.length != 6) {
@@ -153,14 +149,17 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
     try {
       final email = _emailController.text.trim().toLowerCase();
-      final result = await KycService.verifyEmailOtp(email, code, purpose: 'reset');
-
+      final result = await KycService.verifyEmailOtp(
+        email,
+        code,
+        purpose: 'reset',
+      );
       if (!mounted) return;
       setState(() => _isLoading = false);
 
       if (!result.ok || result.token == null || result.token!.isEmpty) {
         setState(() => _errorMessage =
-        result.message.isNotEmpty ? result.message : 'Unable to verify email. Please try again.');
+        result.message.isNotEmpty ? result.message : 'Unable to verify email.');
         return;
       }
 
@@ -181,9 +180,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     }
   }
 
-  // Step 3: Set and update new password
   Future<void> _updatePassword() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_passwordFormKey.currentState?.validate() ?? false)) return;
 
     if (!_isPasswordStrong) {
       setState(() => _errorMessage = 'Please meet all strong password requirements.');
@@ -191,7 +189,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     }
 
     if (_emailToken == null || _emailToken!.isEmpty) {
-      setState(() => _errorMessage = 'Verification expired. Please verify your email OTP again.');
+      setState(() {
+        _errorMessage = 'Verification expired. Please verify your email OTP again.';
+        _step = 1;
+      });
       return;
     }
 
@@ -219,7 +220,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ? jsonDecode(res.data as String) as Map
           : null);
 
-      if (res.status < 200 || res.status >= 300 || (dataMap != null && dataMap['error'] != null)) {
+      if (res.status < 200 ||
+          res.status >= 300 ||
+          (dataMap != null && dataMap['error'] != null)) {
         final err = dataMap != null && dataMap['error'] != null
             ? dataMap['error'].toString()
             : 'Failed to reset password (HTTP ${res.status})';
@@ -227,7 +230,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       }
 
       if (!mounted) return;
-      setState(() => _isLoading = false);
+      setState(() {
+        _isLoading = false;
+        _emailToken = null;
+      });
 
       await showDialog<void>(
         context: context,
@@ -377,227 +383,290 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(28, 20, 28, 24),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _stepIndicator(),
-                  const SizedBox(height: 24),
-                  const BrandHeader(),
-                  const SizedBox(height: 24),
-
-                  if (_step == 0) ...[
-                    const Text(
-                      'Enter Registered Email',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.textDark,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _stepIndicator(),
+                const SizedBox(height: 24),
+                const BrandHeader(),
+                const SizedBox(height: 24),
+                if (_step == 0)
+                  Form(
+                    key: _emailFormKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'Enter Registered Email',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textDark,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          "If this email is registered, we'll send a 6-digit OTP code.",
+                          style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                        ),
+                        const SizedBox(height: 20),
+                        TextFormField(
+                          controller: _emailController,
+                          keyboardType: TextInputType.emailAddress,
+                          decoration: InputDecoration(
+                            labelText: 'Email address',
+                            prefixIcon: const Icon(Icons.email_outlined),
+                            filled: true,
+                            fillColor: const Color(0xFFF8FAFC),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          validator: (v) => InputValidators.email(v),
+                        ),
+                        const SizedBox(height: 20),
+                        SizedBox(
+                          height: 52,
+                          child: ElevatedButton(
+                            style: _buttonStyle,
+                            onPressed: _isLoading ? null : _sendOtp,
+                            child: _loadingOr('SEND OTP CODE'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (_step == 1) ...[
+                  const Icon(
+                    Icons.mark_email_read_outlined,
+                    size: 56,
+                    color: AppColors.primary,
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'If ${_emailController.text.trim()} is registered, we sent a 6-digit OTP code.\nEnter it below to verify your request.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFF475569),
+                      fontSize: 13.5,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  TextField(
+                    controller: _otpController,
+                    keyboardType: TextInputType.number,
+                    textAlign: TextAlign.center,
+                    maxLength: 6,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    style: const TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 12,
+                    ),
+                    decoration: const InputDecoration(
+                      counterText: '',
+                      hintText: '------',
+                      filled: true,
+                      fillColor: Color(0xFFF8FAFC),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.all(Radius.circular(12)),
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      "If this email is registered, we'll send a 6-digit OTP code.",
-                      style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                    onSubmitted: (_) => _verifyOtp(),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    height: 52,
+                    child: ElevatedButton(
+                      style: _buttonStyle,
+                      onPressed: _isLoading ? null : _verifyOtp,
+                      child: _loadingOr('VERIFY OTP CODE'),
                     ),
-                    const SizedBox(height: 20),
-                    TextFormField(
-                      controller: _emailController,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: InputDecoration(
-                        labelText: 'Email address',
-                        prefixIcon: const Icon(Icons.email_outlined),
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      validator: (v) => InputValidators.email(v),
-                    ),
-                    const SizedBox(height: 20),
-                    SizedBox(
-                      height: 52,
-                      child: ElevatedButton(
-                        style: _buttonStyle,
-                        onPressed: _isLoading ? null : _sendOtp,
-                        child: _loadingOr('SEND OTP CODE'),
-                      ),
-                    ),
-                  ] else if (_step == 1) ...[
-                    const Icon(Icons.mark_email_read_outlined,
-                        size: 56, color: AppColors.primary),
-                    const SizedBox(height: 14),
-                    Text(
-                      'If ${_emailController.text.trim()} is registered, we sent a 6-digit OTP code.\nEnter it below to verify your request.',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          color: Color(0xFF475569), fontSize: 13.5, height: 1.4),
-                    ),
-                    const SizedBox(height: 20),
-                    TextField(
-                      controller: _otpController,
-                      keyboardType: TextInputType.number,
-                      textAlign: TextAlign.center,
-                      maxLength: 6,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      style: const TextStyle(
-                          fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: 12),
-                      decoration: const InputDecoration(
-                        counterText: '',
-                        hintText: '------',
-                        filled: true,
-                        fillColor: Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.all(Radius.circular(12))),
-                      ),
-                      onSubmitted: (_) => _verifyOtp(),
-                    ),
-                    const SizedBox(height: 20),
-                    SizedBox(
-                      height: 52,
-                      child: ElevatedButton(
-                        style: _buttonStyle,
-                        onPressed: _isLoading ? null : _verifyOtp,
-                        child: _loadingOr('VERIFY OTP CODE'),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Center(
-                      child: TextButton(
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      TextButton(
                         onPressed: (_cooldown > 0 || _isLoading) ? null : _sendOtp,
                         child: Text(
-                          _cooldown > 0 ? 'Resend code in ${_cooldown}s' : 'Resend OTP Code',
+                          _cooldown > 0 ? 'Resend in ${_cooldown}s' : 'Resend OTP',
                         ),
                       ),
-                    ),
-                  ] else if (_step == 2) ...[
-                    const Text(
-                      'Set New Password',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.textDark,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'OTP verified! Enter and confirm your new password.',
-                      style: TextStyle(color: AppColors.textMuted, fontSize: 13),
-                    ),
-                    const SizedBox(height: 20),
-                    TextFormField(
-                      controller: _newPasswordController,
-                      obscureText: _obscureNewPassword,
-                      decoration: InputDecoration(
-                        labelText: 'New Password',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            _obscureNewPassword
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined,
-                          ),
-                          onPressed: () =>
-                              setState(() => _obscureNewPassword = !_obscureNewPassword),
-                        ),
-                      ),
-                      validator: (v) => InputValidators.password(v),
-                    ),
-                    if (_newPasswordController.text.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Password Requirements:',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 4),
-                            _buildRequirementChip('At least 8 characters long', _hasMinLength),
-                            _buildRequirementChip(
-                                'Contains uppercase letter (A-Z)', _hasUppercase),
-                            _buildRequirementChip(
-                                'Contains lowercase letter (a-z)', _hasLowercase),
-                            _buildRequirementChip('Contains a number (0-9)', _hasNumber),
-                            _buildRequirementChip(
-                              'Contains a special character (!@#\$%)',
-                              _hasSpecialChar,
-                            ),
-                          ],
-                        ),
+                      const Text('•', style: TextStyle(color: Color(0xFF94A3B8))),
+                      TextButton(
+                        onPressed: _isLoading
+                            ? null
+                            : () {
+                          _cooldownTimer?.cancel();
+                          setState(() {
+                            _cooldown = 0;
+                            _errorMessage = null;
+                            _step = 0;
+                          });
+                        },
+                        child: const Text('Change Email'),
                       ),
                     ],
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      controller: _confirmPasswordController,
-                      obscureText: _obscureConfirmPassword,
-                      decoration: InputDecoration(
-                        labelText: 'Confirm New Password',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            _obscureConfirmPassword
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined,
+                  ),
+                ] else if (_step == 2)
+                  Form(
+                    key: _passwordFormKey,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'Set New Password',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textDark,
                           ),
-                          onPressed: () => setState(
-                                  () => _obscureConfirmPassword = !_obscureConfirmPassword),
                         ),
-                      ),
-                      validator: (v) {
-                        if (v != _newPasswordController.text) return 'Passwords do not match.';
-                        return null;
-                      },
+                        const SizedBox(height: 6),
+                        const Text(
+                          'OTP verified! Enter and confirm your new password.',
+                          style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                        ),
+                        const SizedBox(height: 20),
+                        TextFormField(
+                          controller: _newPasswordController,
+                          obscureText: _obscureNewPassword,
+                          decoration: InputDecoration(
+                            labelText: 'New Password',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            filled: true,
+                            fillColor: const Color(0xFFF8FAFC),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _obscureNewPassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                              ),
+                              onPressed: () => setState(
+                                    () => _obscureNewPassword = !_obscureNewPassword,
+                              ),
+                            ),
+                          ),
+                          validator: (v) => InputValidators.password(v),
+                        ),
+                        if (_newPasswordController.text.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Password Requirements:',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                _buildRequirementChip(
+                                  'At least 8 characters long',
+                                  _hasMinLength,
+                                ),
+                                _buildRequirementChip(
+                                  'Contains uppercase letter (A-Z)',
+                                  _hasUppercase,
+                                ),
+                                _buildRequirementChip(
+                                  'Contains lowercase letter (a-z)',
+                                  _hasLowercase,
+                                ),
+                                _buildRequirementChip(
+                                  'Contains a number (0-9)',
+                                  _hasNumber,
+                                ),
+                                _buildRequirementChip(
+                                  'Contains a special character (!@#\$%)',
+                                  _hasSpecialChar,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          controller: _confirmPasswordController,
+                          obscureText: _obscureConfirmPassword,
+                          decoration: InputDecoration(
+                            labelText: 'Confirm New Password',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            filled: true,
+                            fillColor: const Color(0xFFF8FAFC),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _obscureConfirmPassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                              ),
+                              onPressed: () => setState(
+                                    () => _obscureConfirmPassword =
+                                !_obscureConfirmPassword,
+                              ),
+                            ),
+                          ),
+                          validator: (v) {
+                            if (v != _newPasswordController.text) {
+                              return 'Passwords do not match.';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 20),
+                        SizedBox(
+                          height: 52,
+                          child: ElevatedButton(
+                            style: _buttonStyle,
+                            onPressed: _isLoading ? null : _updatePassword,
+                            child: _loadingOr('UPDATE PASSWORD'),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 20),
-                    SizedBox(
-                      height: 52,
-                      child: ElevatedButton(
-                        style: _buttonStyle,
-                        onPressed: _isLoading ? null : _updatePassword,
-                        child: _loadingOr('UPDATE PASSWORD'),
-                      ),
+                  ),
+                if (_errorMessage != null) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    _errorMessage!,
+                    style: const TextStyle(
+                      color: Colors.red,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
                     ),
-                  ],
-
-                  if (_errorMessage != null) ...[
-                    const SizedBox(height: 14),
-                    Text(
-                      _errorMessage!,
-                      style: const TextStyle(
-                        color: Colors.red,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-
-                  const SizedBox(height: 20),
-                  Center(
-                    child: TextButton(
-                      onPressed: _isLoading ? null : () => Navigator.pop(context),
-                      child: const Text(
-                        'Back to Login',
-                        style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                const SizedBox(height: 20),
+                Center(
+                  child: TextButton(
+                    onPressed: _isLoading ? null : () => Navigator.pop(context),
+                    child: const Text(
+                      'Back to Login',
+                      style: TextStyle(
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../constants/pricing.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/format.dart';
 import '../../widgets/water_ripple_scaffold.dart';
@@ -76,13 +75,12 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     final gallons = (order['gallons_requested'] as num?) ?? 0;
     final gallonCount = gallons.toInt();
     final waterType = (order['water_type'] as String?) ?? 'purified';
-    final subtotal = gallons.toDouble() * pricePerGallonFor(waterType);
     final storedDeliveryFee = (order['delivery_fee'] as num?)?.toDouble();
     final deliveryFee = storedDeliveryFee ??
     (gallonCount > 0
     ? (gallonCount * DeliveryFeeService.currentRates.baseTier)
         : 0.0);
-    return (subtotal + deliveryFee, storedDeliveryFee == null);
+    return ( deliveryFee, storedDeliveryFee == null);
   }
 
   Future<void> _cancelOrderWithReason(Map<String, dynamic> order) async {
