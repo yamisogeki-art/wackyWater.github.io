@@ -4,7 +4,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/language_service.dart';
 import '../../widgets/logout_confirm.dart';
 import '../../theme/app_colors.dart';
-import '../../utils/validators.dart';
 import 'household_info_screen.dart';
 import 'saved_locations_screen.dart';
 import 'settings_screen.dart';
@@ -18,7 +17,6 @@ class CustomerProfileScreen extends StatefulWidget {
 
 class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   String? _fullName;
-  String? _phone;
   bool _isLoading = true;
 
   String? get _email => Supabase.instance.client.auth.currentUser?.email;
@@ -37,61 +35,15 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     }
     Map<String, dynamic>? row;
     try {
-      row = await Supabase.instance.client.from('profiles').select('full_name, phone').eq('id', userId).maybeSingle();
+      row = await Supabase.instance.client.from('profiles').select('full_name').eq('id', userId).maybeSingle();
     } catch (e) {
       debugPrint('Could not load profile: $e');
     }
     if (!mounted) return;
     setState(() {
       _fullName = row?['full_name'] as String?;
-      _phone = row?['phone'] as String?;
       _isLoading = false;
     });
-  }
-
-  Future<void> _editPhone() async {
-    final controller = TextEditingController(text: _phone ?? '');
-    final value = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(tr('Contact number')),
-        content: TextField(
-          controller: controller,
-          keyboardType: TextInputType.phone,
-          autofocus: true,
-          decoration: InputDecoration(hintText: '09171234567'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(tr('Cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: Text(tr('Save'))),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (value == null) return;
-
-    final phoneErr = InputValidators.optionalPhone(value);
-    if (phoneErr != null) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(phoneErr)));
-      return;
-    }
-    final phoneVal = value.isEmpty ? null : value.replaceAll(RegExp(r'[\s-]'), '');
-
-    try {
-      await Supabase.instance.client.rpc('update_my_profile', params: {'p_phone': phoneVal ?? ''});
-      if (mounted) {
-        setState(() => _phone = phoneVal);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tr('Contact number saved successfully.'))),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tr('Could not save contact number: {0}', [friendlyError(e)]))),
-        );
-      }
-    }
   }
 
   Widget _tile({required IconData icon, required String title, String? subtitle, required VoidCallback onTap}) {
@@ -154,12 +106,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                   icon: Icons.location_on_outlined,
                   title: tr('Delivery Locations'),
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SavedLocationsScreen())),
-                ),
-                _tile(
-                  icon: Icons.phone_outlined,
-                  title: tr('Contact Number'),
-                  subtitle: _phone ?? tr('Add a number so your driver can reach you'),
-                  onTap: _editPhone,
                 ),
                 SizedBox(height: 24),
                 OutlinedButton.icon(

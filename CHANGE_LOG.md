@@ -15,6 +15,10 @@ Database: https://hsrsuuyqqtyqeutcvorp.supabase.co
 | 3 | supabase/03_notifications_and_fixes.sql | Admin notifications + cancel-order fix | Not yet run |
 | 4 | supabase/04_forecast_history.sql | daily_gallons, daily_area_gallons, forecast_history, forecast_runs | Not yet run |
 | 5 | supabase/05_hotfix_profiles_and_cancel.sql | HOTFIX: profiles.updated_at + cancel-order status rule | Run now |
+| 6 | supabase/06_fix_complete_delivery_total.sql | HOTFIX: driver Complete Delivery "non-DEFAULT value into total_amount" | Run (2026-12-07) |
+| 7 | supabase/07_fix_complete_delivery_batch_status.sql | HOTFIX: Complete Delivery batch_status check | Run (2026-12-07) |
+| 8 | supabase/08_lock_account_name.sql | Account name can no longer be changed after registration (phone still can) | Run (2026-12-07) |
+| 9 | supabase/09_fix_complete_delivery_source_type.sql | HOTFIX: Complete Delivery source_type check | Run (2026-12-07) |
 
 Data only (not a migration): gallon_logs_dec04_dec06_SIMULATED.sql, 93 made-up rows for
 Dec 4-6, 2026. Not real sales. Remove or label before using results in the thesis.
@@ -168,3 +172,60 @@ Dec 4-6, 2026. Not real sales. Remove or label before using results in the thesi
 - `--primary` only chooses which model feeds the Dashboard numbers and the Delivery Schedule.
 - Files: lib/screens/admin/model_forecast_screen.dart, forecasting/wacky_forecast.py,
   forecasting/train_forecast.py.
+
+## 2026-12-07 (second laptop)
+
+### 20. Hotfix: Complete Delivery and admin sale edit (total_amount)
+- Error on the phone: "cannot insert a non-DEFAULT value into column total_amount" when a driver
+  completes a delivery. In the live database customer_transactions.total_amount is a generated
+  column. New supabase/06_fix_complete_delivery_total.sql: complete_delivery now skips generated
+  columns when saving the sale. Admin › Sales Records edit no longer sends total_amount.
+- Walk-in error "collected_amount does not exist" = supabase/02 not run yet (no code change).
+- Files: supabase/06_fix_complete_delivery_total.sql, lib/screens/admin/daily_transactions_screen.dart.
+
+### 21. Hotfix: Complete Delivery batch_status check
+- After 06, Complete Delivery failed with "violates check constraint
+  customer_transactions_batch_status_check": the live table does not allow 'ready_to_submit'.
+  New supabase/07_fix_complete_delivery_batch_status.sql: complete_delivery no longer sets
+  batch_status (table default used; app only checks for 'submitted').
+### 22. Hotfix: remove customer_transactions_batch_status_check
+- Same error after 07. New supabase/08_drop_batch_status_check.sql drops the check rule
+  (app only checks batch_status = 'submitted'). Run 07 first if not run, then 08.
+
+### 22. Hotfix: remove customer_transactions_batch_status_check
+- Same error after 07. New supabase/08_drop_batch_status_check.sql drops the check rule
+  (app only checks batch_status = 'submitted'). Run 07 first if not run, then 08.
+
+### 22. Registration terms, simpler customer home/profile, admin fixes
+- Registration: Terms and Conditions text (already in the ID step) kept; checkbox now reads
+  "I have read and agree to the Terms and Conditions and the Data Privacy Notice."
+  Registration still cannot finish until it is ticked.
+- Customer Home: removed the Delivery Locations and Household Info cards (they are in Profile).
+  The big "Order water" button and the refill reminder now open the Order tab instead of a
+  second copy of the order page.
+- Customer Profile: Contact Number tile removed (it is in Settings). Settings: Account Name is
+  read-only; the edit dialog only changes the phone number.
+- supabase/08_lock_account_name.sql: update_my_profile ignores the name, so it cannot be
+  changed through the server either.
+- Admin › Assign Deliveries: orders cancelled today now show in a red "Cancelled today" card
+  with a CANCELLED tag and the reason, instead of silently disappearing.
+- Admin › Sales / Reports: new Driver column in each day's table; each driver group header
+  lists the barangays that driver delivered to.
+- Admin Dashboard: removed the orange announcement icon in the top bar (the big Announcement
+  banner on the dashboard and the drawer item remain).
+- Files: lib/screens/auth/register_screen.dart, lib/screens/customer/customer_home_screen.dart,
+  customer_profile_screen.dart, settings_screen.dart, lib/screens/admin/admin_dashboard_tab.dart,
+  delivery_requests_screen.dart, daily_transactions_screen.dart, supabase/08_lock_account_name.sql.
+- SQL to run: supabase/08_lock_account_name.sql.
+
+### 23. Hotfix: remove old text-value rules on customer_transactions
+- After 08: "violates check constraint customer_transactions_source_type_check".
+  New supabase/09_drop_text_checks_customer_transactions.sql drops the "only these words" rules
+  on source_type, payment_method, status, water_type, order_type, batch_status (number rules kept).
+
+### 23. Hotfix: Complete Delivery source_type check
+- After 07, Complete Delivery failed with "violates check constraint
+  customer_transactions_source_type_check": the live table does not allow 'assigned_delivery'.
+  New supabase/09_fix_complete_delivery_source_type.sql rebuilds that rule to allow
+  'assigned_delivery', 'delivery', 'walk_in' and every value already in the table.
+- SQL to run: supabase/09_fix_complete_delivery_source_type.sql (needs 07 run first).

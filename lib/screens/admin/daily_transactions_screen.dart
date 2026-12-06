@@ -723,7 +723,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
       await Supabase.instance.client.from('customer_transactions').update({
         'gallons': values.gallons,
         'price_per_gallon': values.price,
-        'total_amount': newTotal,
+        // total_amount is a generated column in the live DB: the database computes it
         'amount': newTotal,
         'amount_paid': newTotal,
         if (isWalkIn && values.name.isNotEmpty) 'customer_name': values.name,
@@ -784,6 +784,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   DataColumn(label: Text('Quantity', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
   DataColumn(label: Text('Total Amount Paid', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
   DataColumn(label: Text('Barangay / Location', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+  DataColumn(label: Text('Driver', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
   DataColumn(label: Text('Gallon Type', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
   DataColumn(label: Text('Customer Type', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
   DataColumn(label: Text('Name', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
@@ -825,6 +826,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   DataCell(Text('${_fmtNum(gallonsNum)} Gal', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
   DataCell(Text(_money(totalPaid), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Color(0xFF15803D)))),
   DataCell(Text(location, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155)))),
+  DataCell(Text(_driverNameFor(t['driver_id']?.toString()), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)))),
   DataCell(Text(gallonType, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF0284C7)))),
   DataCell(
   Container(
@@ -1020,6 +1022,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   final isCollapsed = _collapsedDriverGroups.contains(driverName);
   final dGal = driverRecords.fold<double>(0, (s, t) => s + (t['gallons'] as num).toDouble());
   final dCash = driverRecords.fold<double>(0, (s, t) => s + _totalOf(t));
+  final dAreas = driverRecords.map((t) => '${t['area'] ?? t['location'] ?? ''}'.trim()).where((a) => a.isNotEmpty).toSet();
 
   return Container(
   margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1070,6 +1073,10 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   Text(
   '${driverRecords.length} Sales • ${_fmtNum(dGal)} Gal • ${_money(dCash)}',
   style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+  ),
+  Text(
+  'Barangay: ${dAreas.isEmpty ? 'Not set' : dAreas.join(', ')}',
+  style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
   ),
   ],
   ),

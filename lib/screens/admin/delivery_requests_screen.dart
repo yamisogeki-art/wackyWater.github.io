@@ -219,10 +219,11 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
 
   Widget _statusPill(String status) {
     final assigned = status == 'assigned' || status == 'in_transit';
+    final cancelled = status == 'cancelled';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: assigned ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+        color: cancelled ? const Color(0xFFFEE2E2) : (assigned ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7)),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
@@ -230,9 +231,49 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
         style: TextStyle(
           fontSize: 10,
           fontWeight: FontWeight.bold,
-          color: assigned ? const Color(0xFF15803D) : const Color(0xFFB45309),
+          color: cancelled ? const Color(0xFFB91C1C) : (assigned ? const Color(0xFF15803D) : const Color(0xFFB45309)),
         ),
       ),
+    );
+  }
+
+  /// Orders cancelled today (by the customer or the station), shown read-only
+  /// so the admin can see that an order was cancelled instead of it just vanishing.
+  bool _cancelledToday(Map<String, dynamic> r) {
+    if (r['status'] != 'cancelled') return false;
+    final t = DateTime.tryParse('${r['updated_at'] ?? r['requested_at']}')?.toLocal();
+    final now = DateTime.now();
+    return t != null && t.year == now.year && t.month == now.month && t.day == now.day;
+  }
+
+  Widget _cancelledCard(List<Map<String, dynamic>> orders) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFFECACA)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Row(children: [
+            const Icon(Icons.cancel_outlined, color: Color(0xFFB91C1C), size: 20),
+            const SizedBox(width: 8),
+            Text('Cancelled today (${orders.length})',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFFB91C1C))),
+          ]),
+        ),
+        for (final o in orders) ...[
+          _orderTile(o),
+          if ((o['cancel_reason'] as String?)?.trim().isNotEmpty ?? false)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: Text('Reason: ${o['cancel_reason']}',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFFB91C1C), fontStyle: FontStyle.italic)),
+            ),
+        ],
+      ]),
     );
   }
 
@@ -412,21 +453,25 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
 
           const openStatuses = ['pending', 'assigned', 'in_transit'];
           final open = (snapshot.data ?? []).where((r) => openStatuses.contains(r['status'])).toList();
+          final cancelled = (snapshot.data ?? []).where(_cancelledToday).toList();
+          _ensureDetails([...open, ...cancelled]);
           if (open.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.check_circle_outline, size: 64, color: Color(0xFF16A34A)),
-                  SizedBox(height: 12),
-                  Text('No open delivery requests!', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  Text('All customer orders have been completed.', style: TextStyle(color: Color(0xFF64748B))),
-                ]),
-              ),
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 32),
+                  child: Column(children: [
+                    Icon(Icons.check_circle_outline, size: 64, color: Color(0xFF16A34A)),
+                    SizedBox(height: 12),
+                    Text('No open delivery requests!', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    Text('All customer orders have been completed.', style: TextStyle(color: Color(0xFF64748B))),
+                  ]),
+                ),
+                if (cancelled.isNotEmpty) _cancelledCard(cancelled),
+              ],
             );
           }
-
-          _ensureDetails(open);
 
           final groups = <String, List<Map<String, dynamic>>>{};
           for (final r in open) {
@@ -509,6 +554,7 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
               ),
               const SizedBox(height: 16),
               for (final b in names) _groupCard(b, groups[b]!),
+              if (cancelled.isNotEmpty) _cancelledCard(cancelled),
             ],
           );
         },

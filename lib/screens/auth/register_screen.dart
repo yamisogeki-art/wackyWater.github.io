@@ -862,7 +862,7 @@ For questions or requests about these terms or your data, contact the Station at
                         onTap: _isLoading ? null : _showTermsDialog,
                         child: const Text.rich(
                           TextSpan(
-                            text: 'I agree to the ',
+                            text: 'I have read and agree to the ',
                             style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
                             children: [
                               TextSpan(
@@ -873,6 +873,16 @@ For questions or requests about these terms or your data, contact the Station at
                                   decoration: TextDecoration.underline,
                                 ),
                               ),
+                              TextSpan(text: ' and the '),
+                              TextSpan(
+                                text: 'Data Privacy Notice',
+                                style: TextStyle(
+                                  color: _primary,
+                                  fontWeight: FontWeight.bold,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                              TextSpan(text: '.'),
                             ],
                           ),
                         ),

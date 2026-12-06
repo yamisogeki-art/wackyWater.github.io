@@ -52,31 +52,20 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
   }
 
   Future<void> _editAccountDialog() async {
-    final nameC = TextEditingController(text: _fullName ?? '');
     final phoneC = TextEditingController(text: _phone ?? '');
 
     final updated = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(tr('Edit Account Details'), style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(tr('Phone Number'), style: TextStyle(fontWeight: FontWeight.bold)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
-              controller: nameC,
-              decoration: InputDecoration(labelText: tr('Full Name'), border: OutlineInputBorder()),
-            ),
-            SizedBox(height: 12),
-            TextField(
               controller: phoneC,
               keyboardType: TextInputType.phone,
               decoration: InputDecoration(labelText: tr('Phone Number'), border: OutlineInputBorder()),
-            ),
-            SizedBox(height: 12),
-            InputDecorator(
-              decoration: InputDecoration(labelText: tr('Email Address'), border: OutlineInputBorder()),
-              child: Text(_email ?? tr('No email'), style: TextStyle(color: Colors.black54)),
             ),
           ],
         ),
@@ -88,18 +77,14 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
             onPressed: () async {
-              final nameErr = InputValidators.lettersOnly(nameC.text, fieldName: tr('Full name'));
               final phoneErr = InputValidators.optionalPhone(phoneC.text);
-              if (nameErr != null || phoneErr != null) {
-                ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(nameErr ?? phoneErr!)));
+              if (phoneErr != null) {
+                ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(phoneErr)));
                 return;
               }
               try {
-                // Server function: can change name and phone, never the role.
-                await _db.rpc('update_my_profile', params: {
-                  'p_full_name': nameC.text.trim(),
-                  'p_phone': phoneC.text.trim(),
-                });
+                // Only the phone can change; the account name stays as registered.
+                await _db.rpc('update_my_profile', params: {'p_phone': phoneC.text.trim()});
                 if (dialogContext.mounted) Navigator.pop(dialogContext, true);
               } catch (e) {
                 if (dialogContext.mounted) {
@@ -114,7 +99,6 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
       ),
     );
 
-    nameC.dispose();
     phoneC.dispose();
 
     if (updated == true) {
@@ -167,8 +151,6 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                             leading: Icon(Icons.person_outline, color: AppColors.primary),
                             title: Text(tr('Account Name'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                             subtitle: Text(_fullName ?? tr('Customer Name'), style: TextStyle(color: Color(0xFF64748B))),
-                            trailing: Icon(Icons.edit, size: 18, color: AppColors.primary),
-                            onTap: _editAccountDialog,
                           ),
                           Divider(height: 1),
                           ListTile(

@@ -332,18 +332,6 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
         ),
         actions: [
           const AdminNotificationBell(color: _ink),
-          Container(
-            margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-            decoration: BoxDecoration(color: const Color(0xFFEA580C), borderRadius: BorderRadius.circular(10)),
-            child: IconButton(
-              tooltip: 'Announce to customers',
-              icon: const Icon(Icons.campaign, color: Colors.white),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const AdminAnnouncementsScreen()),
-              ),
-            ),
-          ),
           PopupMenuButton<String>(
             onSelected: (v) {
               if (v == 'refresh') _runForecast();

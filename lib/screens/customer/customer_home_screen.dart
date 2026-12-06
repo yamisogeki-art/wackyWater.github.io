@@ -9,11 +9,9 @@ import '../../utils/format.dart';
 import '../../widgets/wave_header.dart';
 import '../../widgets/reminder_notification_card.dart';
 import 'customer_profile_screen.dart';
-import 'household_info_screen.dart';
 import 'next_order_estimate_screen.dart';
 import 'order_history_screen.dart';
 import 'order_water_screen.dart';
-import 'saved_locations_screen.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   const CustomerHomeScreen({super.key});
@@ -65,6 +63,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         userName: _userProfile?['full_name'],
         isLoading: _isLoadingProfile,
         onProfileChanged: _loadProfile,
+        onOrder: () => _onItemTapped(1),
       ),
       OrderWaterScreen(),
       OrderHistoryScreen(),
@@ -91,7 +90,8 @@ class HomeDashboard extends StatefulWidget {
   final String? userName;
   final bool isLoading;
   final VoidCallback? onProfileChanged;
-  const HomeDashboard({super.key, this.userName, this.isLoading = false, this.onProfileChanged});
+  final VoidCallback? onOrder; // switches to the Order tab
+  const HomeDashboard({super.key, this.userName, this.isLoading = false, this.onProfileChanged, this.onOrder});
 
   @override
   State<HomeDashboard> createState() => _HomeDashboardState();
@@ -192,7 +192,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                         );
                       },
                     ),
-                    _OrderButton(onTap: () => _open(OrderWaterScreen())),
+                    _OrderButton(onTap: widget.onOrder ?? () => _open(OrderWaterScreen())),
                     FutureBuilder<OrderEstimate?>(
                       future: _estimateFuture,
                       builder: (context, snapshot) {
@@ -204,7 +204,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                           child: ReminderNotificationCard(
                             gallons: estimate.gallons,
                             daysUntil: estimate.daysUntil,
-                            onTap: () => _open(OrderWaterScreen()),
+                            onTap: widget.onOrder ?? () => _open(OrderWaterScreen()),
                           ),
                         );
                       },
@@ -213,20 +213,6 @@ class _HomeDashboardState extends State<HomeDashboard> {
                     AnnouncementBanner(),
                     SizedBox(height: 8),
                     SectionLabel(tr('Manage')),
-                    SizedBox(height: 10),
-                    _buildActionCard(
-                      title: tr('Delivery Locations'),
-                      subtitle: tr('Manage your saved addresses'),
-                      icon: Icons.location_on_outlined,
-                      onTap: () => _open(SavedLocationsScreen()),
-                    ),
-                    SizedBox(height: 10),
-                    _buildActionCard(
-                      title: tr('Household Info'),
-                      subtitle: tr('Helps estimate when you need water'),
-                      icon: Icons.home_work_outlined,
-                      onTap: () => _open(HouseholdInfoScreen()),
-                    ),
                     SizedBox(height: 10),
                     _buildActionCard(
                       title: tr('Next Order Estimate'),
