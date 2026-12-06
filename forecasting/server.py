@@ -11,7 +11,8 @@ Environment variables (set them on Render > your service > Environment):
     SUPABASE_URL           https://<project>.supabase.co
     SUPABASE_SERVICE_KEY   service_role key (Supabase > Project Settings > API). Never put it in the app.
     FORECAST_API_KEY       a NEW random key; the app is built with the same value
-    FORECAST_PRIMARY       lightgbm (default; fits Render free) or lstm (needs TensorFlow + more RAM)
+    FORECAST_PRIMARY       lightgbm (default; fits Render free), xgboost, arima, linear,
+                           or lstm (needs TensorFlow + more RAM)
 
 Run locally:   uvicorn server:app --host 0.0.0.0 --port 8000
 """

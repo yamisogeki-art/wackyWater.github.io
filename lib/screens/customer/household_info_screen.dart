@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../services/translations.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/app_colors.dart';
@@ -101,14 +102,14 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Information saved successfully!')),
+          SnackBar(content: Text(tr('Information saved successfully!'))),
         );
         Navigator.pop(context);
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error saving information: $e')),
+          SnackBar(content: Text(tr('Error saving information: {0}', [e]))),
         );
       }
     } finally {
@@ -120,62 +121,62 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.white,
-      appBar: AppBar(title: const Text('Household Information')),
+      appBar: AppBar(title: Text(tr('Household Information'))),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
-              padding: const EdgeInsets.all(24.0),
+              padding: EdgeInsets.all(24.0),
               child: Form(
                 key: _formKey,
                 autovalidateMode: AutovalidateMode.onUserInteraction,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'Please provide your household details',
+                    Text(
+                      tr('Please provide your household details'),
                       style: TextStyle(fontSize: 15, color: AppColors.textMuted),
                     ),
-                    const SizedBox(height: 22),
+                    SizedBox(height: 22),
                     _buildField(
-                      label: 'Number of People in House',
-                      what: 'the number of people in your house',
+                      label: tr('Number of People in House'),
+                      what: tr('the number of people in your house'),
                       controller: _peopleController,
                       hint: 'e.g. 5',
                       max: 30,
                     ),
-                    const SizedBox(height: 18),
+                    SizedBox(height: 18),
                     _buildField(
-                      label: 'Average Daily Water Consumption',
-                      what: 'your daily water use in liters',
+                      label: tr('Average Daily Water Consumption'),
+                      what: tr('your daily water use in liters'),
                       controller: _consumptionController,
                       hint: 'e.g. 20',
-                      suffixText: 'Liters',
+                      suffixText: tr('Liters'),
                       isDecimal: true,
                       max: 500,
                     ),
-                    const SizedBox(height: 18),
-                    const FieldLabel('How often do you order water?'),
+                    SizedBox(height: 18),
+                    FieldLabel(tr('How often do you order water?')),
                     DropdownButtonFormField<int>(
                       initialValue: _frequencyDays,
                       decoration: outlinedField(),
-                      icon: const Icon(Icons.keyboard_arrow_down),
+                      icon: Icon(Icons.keyboard_arrow_down),
                       items: _frequencyOptions
-                          .map((d) => DropdownMenuItem(value: d, child: Text('Every $d days')))
+                          .map((d) => DropdownMenuItem(value: d, child: Text(tr('Every {0} days', [d]))))
                           .toList(),
                       onChanged: (val) {
                         if (val != null) setState(() => _frequencyDays = val);
                       },
                     ),
-                    const SizedBox(height: 18),
+                    SizedBox(height: 18),
                     _buildField(
-                      label: 'Gallons per Order (usually)',
-                      what: 'how many gallons you usually order',
+                      label: tr('Gallons per Order (usually)'),
+                      what: tr('how many gallons you usually order'),
                       controller: _gallonsController,
                       hint: 'e.g. 5',
                       max: 50,
                     ),
                     _consistencyHint(),
-                    const SizedBox(height: 32),
+                    SizedBox(height: 32),
                     SizedBox(
                       height: 52,
                       child: ElevatedButton(
@@ -186,13 +187,13 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
                         child: _isSaving
-                            ? const SizedBox(
+                            ? SizedBox(
                                 height: 20,
                                 width: 20,
                                 child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                               )
-                            : const Text(
-                                'SAVE INFORMATION',
+                            : Text(
+                                tr('SAVE INFORMATION'),
                                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                               ),
                       ),
@@ -220,7 +221,7 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
         TextFormField(
           controller: controller,
           keyboardType: isDecimal
-              ? const TextInputType.numberWithOptions(decimal: true)
+              ? TextInputType.numberWithOptions(decimal: true)
               : TextInputType.number,
           inputFormatters: [
             isDecimal
@@ -231,15 +232,15 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
           onChanged: (_) => setState(() {}),
           validator: (v) {
             final text = v?.trim() ?? '';
-            if (text.isEmpty) return 'Please enter $what';
+            if (text.isEmpty) return tr('Please enter {0}', [what]);
             if (isDecimal) {
               final n = double.tryParse(text);
-              if (n == null || n <= 0) return 'Enter an amount greater than 0';
-              if (n > max) return 'That seems too high (max $max)';
+              if (n == null || n <= 0) return tr('Enter an amount greater than 0');
+              if (n > max) return tr('That seems too high (max {0})', [max]);
             } else {
               final n = int.tryParse(text);
-              if (n == null || n < 1) return 'Enter a number of 1 or more';
-              if (n > max) return 'That seems too high (max $max)';
+              if (n == null || n < 1) return tr('Enter a number of 1 or more');
+              if (n > max) return tr('That seems too high (max {0})', [max]);
             }
             return null;
           },
@@ -253,15 +254,14 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
   Widget _consistencyHint() {
     final liters = double.tryParse(_consumptionController.text.trim());
     final gallons = int.tryParse(_gallonsController.text.trim());
-    if (liters == null || gallons == null || liters <= 0 || gallons <= 0) return const SizedBox.shrink();
+    if (liters == null || gallons == null || liters <= 0 || gallons <= 0) return SizedBox.shrink();
     final impliedDaily = gallons * 18.9 / _frequencyDays;
     final ratio = impliedDaily / liters;
-    if (ratio > 0.5 && ratio < 2) return const SizedBox.shrink();
+    if (ratio > 0.5 && ratio < 2) return SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.only(top: 10),
+      padding: EdgeInsets.only(top: 10),
       child: Text(
-        '$gallons gallons every $_frequencyDays days is about ${impliedDaily.toStringAsFixed(0)} liters a day, '
-        'but you entered ${liters.toStringAsFixed(0)} liters. Please check both numbers.',
+        tr('{0} gallons every {1} days is about {2} liters a day, but you entered {3} liters. Please check both numbers.', [gallons, _frequencyDays, impliedDaily.toStringAsFixed(0), liters.toStringAsFixed(0)]),
         style: TextStyle(fontSize: 12, color: Colors.orange.shade800),
       ),
     );

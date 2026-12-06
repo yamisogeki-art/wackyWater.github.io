@@ -1,5 +1,6 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'admin_drawer.dart';
+import 'forecast_period_cards.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../widgets/logout_confirm.dart';
@@ -376,6 +377,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                     ),
                   ),
                 ],
+                ForecastPeriodCards(key: ObjectKey(res)), // reloads after a new forecast
 
                 // Server Status / Model Info Card
                 Container(

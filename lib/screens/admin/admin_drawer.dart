@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../services/admin_notification_service.dart';
+import 'admin_notifications_screen.dart';
 
 import '../../widgets/logout_confirm.dart';
 import 'admin_announcements_screen.dart';
@@ -111,11 +113,19 @@ class AdminDrawer extends StatelessWidget {
                     padding: EdgeInsets.symmetric(vertical: 8, horizontal: 16),
                     child: Divider(color: Color(0xFF12385C)),
                   ),
+                  ValueListenableBuilder<int>(
+                    valueListenable: AdminNotificationService.instance.unread,
+                    builder: (context, n, _) => item(
+                      n > 0 ? Icons.notifications_active : Icons.notifications_none,
+                      n > 0 ? 'Notifications ($n new)' : 'Notifications',
+                      () => _push(context, const AdminNotificationsScreen()),
+                    ),
+                  ),
                   item(Icons.payments_outlined, 'Payments & Remittances',
                       () => _push(context, const AdminPaymentsScreen())),
                   item(Icons.receipt_outlined, 'Transactions Ledger',
                       () => _push(context, const TransactionsLedgerScreen())),
-                  item(Icons.storefront_outlined, 'Walk-in Sales', () => _push(context, const WalkInScreen())),
+                  item(Icons.storefront_outlined, 'Walk-in Sales', () => _push(context, const AdminWalkInScreen())),
                   item(Icons.report_problem_outlined, 'Damaged Gallons',
                       () => _push(context, const DamagedGallonsScreen())),
                   const Padding(

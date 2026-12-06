@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'services/admin_notification_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'screens/auth/login_screen.dart';
@@ -30,9 +31,21 @@ Future<void> main() async {
     authOptions: const FlutterAuthClientOptions(authFlowType: AuthFlowType.pkce),
   );
   await LanguageService.init();
+  // Switching language in Settings redraws every open screen in the new language.
+  LanguageService.currentLanguage.addListener(_redrawAll);
+  AdminNotificationService.instance.navigatorKey = appNavigatorKey;
   DeliveryFeeService.fetchRates(); // warm the price cache; screens refresh it too
 
   runApp(const WackySmartApp());
+}
+
+void _redrawAll() {
+  void mark(Element e) {
+    e.markNeedsBuild();
+    e.visitChildren(mark);
+  }
+
+  WidgetsBinding.instance.rootElement?.visitChildren(mark);
 }
 
 class WackySmartApp extends StatelessWidget {
@@ -77,14 +90,15 @@ class _AuthGateState extends State<AuthGate> {
     _sub = Supabase.instance.client.auth.onAuthStateChange.listen((data) async {
       switch (data.event) {
         case AuthChangeEvent.signedOut:
-        // Close every screen opened on top of the home screen, so nothing
-        // keeps running (or showing data) after logout.
+          // Close every screen opened on top of the home screen, so nothing
+          // keeps running (or showing data) after logout.
           await DriverLocationService.instance.stop();
+          await AdminNotificationService.instance.stop();
           appNavigatorKey.currentState?.popUntil((r) => r.isFirst);
           _recoveringPassword = false;
           break;
         case AuthChangeEvent.passwordRecovery:
-        // The reset link signs the user in; ask for the new password first.
+          // The reset link signs the user in; ask for the new password first.
           _recoveringPassword = true;
           break;
         default:

@@ -1,3 +1,5 @@
+import '../services/translations.dart';
+
 const List<String> monthNames = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'
@@ -5,11 +7,11 @@ const List<String> monthNames = [
 
 const List<String> monthShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/// e.g. "June 8, 2025"
-String formatLongDate(DateTime d) => '${monthNames[d.month - 1]} ${d.day}, ${d.year}';
+/// e.g. "June 8, 2025" (month name in the app language)
+String formatLongDate(DateTime d) => '${tr(monthNames[d.month - 1])} ${d.day}, ${d.year}';
 
-/// e.g. "Jun 8"
-String formatShortDate(DateTime d) => '${monthShort[d.month - 1]} ${d.day}';
+/// e.g. "Jun 8" (month name in the app language)
+String formatShortDate(DateTime d) => '${tr(monthShort[d.month - 1])} ${d.day}';
 
 /// e.g. "9:45 AM"
 String formatTime12(DateTime d) {
@@ -36,7 +38,7 @@ String money(num v) {
 String fmtNum(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
 
 /// "1 gallon" / "3 gallons"
-String gallonsLabel(num v) => '${fmtNum(v)} ${v == 1 ? 'gallon' : 'gallons'}';
+String gallonsLabel(num v) => '${fmtNum(v)} ${v == 1 ? tr('gallon') : tr('gallons')}';
 
 /// Parses a Supabase timestamp/date and returns local time, or null.
 DateTime? parseLocal(dynamic v) => v == null ? null : DateTime.tryParse('$v')?.toLocal();

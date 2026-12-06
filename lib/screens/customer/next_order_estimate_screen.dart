@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../services/translations.dart';
 import '../../services/order_estimate_service.dart';
 import 'prediction_result_screen.dart';
 
@@ -21,8 +22,8 @@ class _NextOrderEstimateScreenState extends State<NextOrderEstimateScreen> {
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
           return Scaffold(
-            appBar: AppBar(title: const Text('Next Order Estimate')),
-            body: const Center(child: CircularProgressIndicator()),
+            appBar: AppBar(title: Text(tr('Next Order Estimate'))),
+            body: Center(child: CircularProgressIndicator()),
           );
         }
         final e = snap.data;

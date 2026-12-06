@@ -5,6 +5,8 @@ import '../../services/delivery_fee_service.dart';
 import '../../utils/format.dart';
 import '../../utils/validators.dart';
 import 'admin_drawer.dart';
+import '../payments/barangay_filter.dart';
+import '../payments/date_range_filter_bar.dart';
 
 /// Admin screen for reviewing and editing driver-submitted water sales records
 /// and managing historical gallon logs in `gallon_logs`.
@@ -27,6 +29,14 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   final Set<String> _collapsedMonths = {};
   final Set<String> _collapsedDays = {};
   final Set<String> _collapsedDriverGroups = {};
+
+  // "By day" tab: which day to show in full (default today).
+  DateTime _day = todayLocal();
+  // Gallon Logs tab date filter (null = all dates).
+  DateTimeRange? _logRange;
+  // Barangay filters (barangay key, null = all).
+  String? _dayBrgy;
+  String? _logBrgy;
 
   // Metadata caches
   final Map<String, String> _profileNames = {};
@@ -931,8 +941,49 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   );
   }
 
+  Widget _dayNavigator() {
+  final isToday = _day == todayLocal();
+  return Padding(
+  padding: const EdgeInsets.fromLTRB(12, 20, 12, 0),
+  child: Row(
+  children: [
+  IconButton(
+  tooltip: 'Previous day',
+  icon: const Icon(Icons.chevron_left),
+  onPressed: () => setState(() => _day = DateTime(_day.year, _day.month, _day.day - 1)),
+  ),
+  Expanded(
+  child: OutlinedButton.icon(
+  icon: const Icon(Icons.event),
+  label: Text(isToday ? 'Today · ${formatLongDate(_day)}' : formatLongDate(_day)),
+  onPressed: () async {
+  final picked = await showDatePicker(
+  context: context,
+  initialDate: _day,
+  firstDate: DateTime(2024),
+  lastDate: todayLocal(),
+  helpText: 'Show the full record of this day',
+  );
+  if (picked != null) setState(() => _day = DateTime(picked.year, picked.month, picked.day));
+  },
+  ),
+  ),
+  IconButton(
+  tooltip: 'Next day',
+  icon: const Icon(Icons.chevron_right),
+  onPressed: isToday ? null : () => setState(() => _day = DateTime(_day.year, _day.month, _day.day + 1)),
+  ),
+  ],
+  ),
+  );
+  }
+
   Widget _todayTab(List transactions) {
-  final today = transactions.where((t) => t['transaction_date'] == _todayStr()).toList();
+  final dayStr = isoDate(_day);
+  final isToday = _day == todayLocal();
+  final dayLabel = isToday ? "Today's" : formatShortDate(_day);
+  final dayAll = transactions.where((t) => '${t['transaction_date']}'.startsWith(dayStr)).toList();
+  final today = dayAll.where((t) => matchesBarangay(_dayBrgy, (t['area'] ?? t['location']) as String?)).toList();
 
   final Map<String, List> driverGroups = {};
   for (final t in today) {
@@ -947,11 +998,20 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   return ListView(
   padding: const EdgeInsets.only(bottom: 24, top: 8),
   children: [
-  _SectionHeader("Today's Driver Records (${today.length} Sales • ${_fmtNum(totalGal)} Gal • ${_money(totalCash)})"),
+  _dayNavigator(),
+  Padding(
+  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+  child: BarangayFilter(
+  areas: dayAll.map((t) => (t['area'] ?? t['location']) as String?),
+  value: _dayBrgy,
+  onChanged: (v) => setState(() => _dayBrgy = v),
+  ),
+  ),
+  _SectionHeader("$dayLabel Driver Records (${today.length} Sales • ${_fmtNum(totalGal)} Gal • ${_money(totalCash)})"),
   if (today.isEmpty)
-  const Padding(
-  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-  child: Text('No driver sales recorded yet today.'),
+  Padding(
+  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+  child: Text(isToday ? 'No driver sales recorded yet today.' : 'No driver sales recorded on this day.'),
   )
   else
   ...driverGroups.entries.map((entry) {
@@ -1031,7 +1091,27 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   );
   }
 
-  Widget _allRecordsTab(List logs) {
+  Widget _allRecordsTab(List allLogs) {
+  final logs = allLogs.where((row) {
+  final d = DateTime.tryParse('${row['log_date'] ?? row['created_at']}');
+  return DateRangeFilterBar.contains(_logRange, d) && matchesBarangay(_logBrgy, row['area'] as String?);
+  }).toList();
+  final logBrgyFilter = BarangayFilter(
+  areas: allLogs.map((r) => r['area'] as String?),
+  value: _logBrgy,
+  onChanged: (v) => setState(() => _logBrgy = v),
+  );
+  final filterBar = Padding(
+  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+  child: DateRangeFilterBar(range: _logRange, onChanged: (r) => setState(() {
+  _logRange = r;
+  if (r != null && r.start == r.end) {
+  // open the picked day and its month
+  _collapsedMonths.remove('${r.start.year}-${r.start.month.toString().padLeft(2, '0')}');
+  _collapsedDays.remove(isoDate(r.start));
+  }
+  })),
+  );
   final addButton = Padding(
   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
   child: SizedBox(
@@ -1053,9 +1133,11 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   return ListView(
   children: [
   addButton,
-  const Padding(
-  padding: EdgeInsets.all(24),
-  child: Center(child: Text('No gallon log records found.')),
+  filterBar,
+  Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: logBrgyFilter),
+  Padding(
+  padding: const EdgeInsets.all(24),
+  child: Center(child: Text(allLogs.isEmpty ? 'No gallon log records found.' : 'No gallon logs match these filters.')),
   ),
   ],
   );
@@ -1072,7 +1154,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   final sortedMonthKeys = monthGroups.keys.toList()..sort((a, b) => b.compareTo(a));
 
   return ListView.builder(
-  padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+  padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
   itemCount: sortedMonthKeys.length + 1,
   itemBuilder: (context, idx) {
   if (idx == 0) {
@@ -1104,6 +1186,16 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   label: const Text('Add Gallon Log', style: TextStyle(fontWeight: FontWeight.bold)),
   ),
   ),
+  const SizedBox(height: 10),
+  DateRangeFilterBar(range: _logRange, onChanged: (r) => setState(() {
+  _logRange = r;
+  if (r != null && r.start == r.end) {
+  _collapsedMonths.remove('${r.start.year}-${r.start.month.toString().padLeft(2, '0')}');
+  _collapsedDays.remove(isoDate(r.start));
+  }
+  })),
+  const SizedBox(height: 8),
+  logBrgyFilter,
   ],
   ),
   );
@@ -1266,7 +1358,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   title: const Text('Sales Records'),
   bottom: const TabBar(
   tabs: [
-  Tab(text: 'Today'),
+  Tab(text: 'By day'),
   Tab(text: 'Gallon Logs'),
   ],
   ),

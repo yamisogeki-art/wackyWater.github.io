@@ -209,7 +209,7 @@ class _DeliveryScheduleScreenState extends State<DeliveryScheduleScreen> {
               padding: const EdgeInsets.symmetric(vertical: 2),
               child: Text(
                 '• ${(o['customer_name'] as String?)?.trim().isNotEmpty == true ? o['customer_name'] : 'Customer'}: '
-                    '${o['gallons_requested']} gal${o['status'] == 'assigned' ? ' (assigned)' : ''}',
+                '${o['gallons_requested']} gal${o['status'] == 'assigned' ? ' (assigned)' : ''}',
                 style: const TextStyle(fontSize: 12, color: Color(0xFF334155)),
               ),
             ),
@@ -236,67 +236,67 @@ class _DeliveryScheduleScreenState extends State<DeliveryScheduleScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-          ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
-          : RefreshIndicator(
-        onRefresh: _build,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
-          children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text("Today's route: ${fmtNum(_scheduledGallons)} gal",
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  Text('Daily target ${fmtNum(kDailyTargetGallons)} gal',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                  const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: (_scheduledGallons / kDailyTargetGallons).clamp(0.0, 1.0).toDouble(),
-                      minHeight: 12,
-                      backgroundColor: Colors.grey.shade200,
-                      color: reached ? const Color(0xFF10B981) : Colors.orange,
-                    ),
+              ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
+              : RefreshIndicator(
+                  onRefresh: _build,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text("Today's route: ${fmtNum(_scheduledGallons)} gal",
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                            Text('Daily target ${fmtNum(kDailyTargetGallons)} gal',
+                                style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                            const SizedBox(height: 10),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: LinearProgressIndicator(
+                                value: (_scheduledGallons / kDailyTargetGallons).clamp(0.0, 1.0).toDouble(),
+                                minHeight: 12,
+                                backgroundColor: Colors.grey.shade200,
+                                color: reached ? const Color(0xFF10B981) : Colors.orange,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              reached
+                                  ? 'Target reached. ${deferred.length} barangay(s) wait for the next route.'
+                                  : 'Below target: not enough open orders yet.',
+                              style: TextStyle(fontSize: 12, color: reached ? const Color(0xFF15803D) : Colors.orange.shade800),
+                            ),
+                            if (!_hasForecast)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 6),
+                                child: Text('No per-barangay forecast yet: ordered by tier and waiting time only.',
+                                    style: TextStyle(fontSize: 11.5, color: Colors.grey)),
+                              ),
+                          ]),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (_rows.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(child: Text('No open orders to schedule.')),
+                        ),
+                      if (scheduled.isNotEmpty) ...[
+                        const Text('Scheduled today', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 8),
+                        ...scheduled.map(_rowCard),
+                      ],
+                      if (deferred.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        const Text('Waiting for the next route', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 8),
+                        ...deferred.map(_rowCard),
+                      ],
+                    ],
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    reached
-                        ? 'Target reached. ${deferred.length} barangay(s) wait for the next route.'
-                        : 'Below target: not enough open orders yet.',
-                    style: TextStyle(fontSize: 12, color: reached ? const Color(0xFF15803D) : Colors.orange.shade800),
-                  ),
-                  if (!_hasForecast)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6),
-                      child: Text('No per-barangay forecast yet: ordered by tier and waiting time only.',
-                          style: TextStyle(fontSize: 11.5, color: Colors.grey)),
-                    ),
-                ]),
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (_rows.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: Text('No open orders to schedule.')),
-              ),
-            if (scheduled.isNotEmpty) ...[
-              const Text('Scheduled today', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              ...scheduled.map(_rowCard),
-            ],
-            if (deferred.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              const Text('Waiting for the next route', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              ...deferred.map(_rowCard),
-            ],
-          ],
-        ),
-      ),
+                ),
     );
   }
 }

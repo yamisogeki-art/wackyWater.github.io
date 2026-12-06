@@ -72,14 +72,14 @@ class AppColors {
 
   /// Header gradient for a role's accent (light top-left → aqua bottom-right).
   static LinearGradient headerGradient([Color accent = deepOcean]) => LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [accent, tide, aquaBlue],
-    stops: const [0.0, 0.6, 1.0],
-  );
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [accent, tide, aquaBlue],
+        stops: const [0.0, 0.6, 1.0],
+      );
 
   /// Soft blue shadow used on key cards instead of grey borders.
   static List<BoxShadow> get softShadow => [
-    BoxShadow(color: deepOcean.withValues(alpha: 0.12), blurRadius: 24, offset: const Offset(0, 8)),
-  ];
+        BoxShadow(color: deepOcean.withValues(alpha: 0.12), blurRadius: 24, offset: const Offset(0, 8)),
+      ];
 }

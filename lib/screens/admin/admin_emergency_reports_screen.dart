@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../utils/validators.dart';
 
 import 'admin_announcements_screen.dart';
+import '../payments/date_range_filter_bar.dart';
 
 /// Admin: emergency reports sent by drivers. Acknowledge, resolve,
 /// and tell customers about the problem with one tap.
@@ -28,6 +29,7 @@ class _AdminEmergencyReportsScreenState extends State<AdminEmergencyReportsScree
 
   late final Stream<List<Map<String, dynamic>>> _stream;
   Map<String, String> _driverNames = {};
+  DateTimeRange? _range; // null = all dates
 
   @override
   void initState() {
@@ -244,12 +246,22 @@ class _AdminEmergencyReportsScreenState extends State<AdminEmergencyReportsScree
             if (snap.hasError) {
               return Center(child: Text("Couldn't load reports: ${friendlyError(snap.error)}"));
             }
-            final all = snap.data ?? [];
+            final all = (snap.data ?? [])
+                .where((r) => DateRangeFilterBar.contains(_range, DateTime.tryParse('${r['created_at']}')?.toLocal()))
+                .toList();
             final active = all.where((r) => r['status'] != 'resolved').toList();
             final resolved = all.where((r) => r['status'] == 'resolved').toList();
-            return TabBarView(children: [
-              _list(active, 'No active emergency reports.'),
-              _list(resolved, 'Nothing resolved yet.'),
+            return Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+                child: DateRangeFilterBar(range: _range, onChanged: (r) => setState(() => _range = r)),
+              ),
+              Expanded(
+                child: TabBarView(children: [
+                  _list(active, _range == null ? 'No active emergency reports.' : 'No active reports in this date range.'),
+                  _list(resolved, _range == null ? 'Nothing resolved yet.' : 'Nothing resolved in this date range.'),
+                ]),
+              ),
             ]);
           },
         ),

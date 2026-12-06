@@ -70,8 +70,8 @@ class _TransactionsLedgerScreenState extends State<TransactionsLedgerScreen> {
             final label = _range == null
                 ? 'All dates'
                 : (_range!.start == _range!.end
-                ? DateRangeFilterBar.fmt(_range!.start)
-                : '${DateRangeFilterBar.fmt(_range!.start)} – ${DateRangeFilterBar.fmt(_range!.end)}');
+                    ? DateRangeFilterBar.fmt(_range!.start)
+                    : '${DateRangeFilterBar.fmt(_range!.start)} – ${DateRangeFilterBar.fmt(_range!.end)}');
 
             return ListView(
               physics: const AlwaysScrollableScrollPhysics(),

@@ -44,13 +44,15 @@ class ForecastService {
   static const String _cacheTimestampKey = 'cached_forecast_timestamp_v8';
 
   /// Model preference when no row is marked primary (older runs).
-  static const List<String> _preferredModels = ['lstm', 'lightgbm', 'xgboost'];
+  static const List<String> _preferredModels = ['lstm', 'lightgbm', 'xgboost', 'arima', 'linear'];
 
   static String displayName(String? modelVersion) {
     final v = (modelVersion ?? '').toLowerCase();
     if (v.contains('lstm')) return 'LSTM';
     if (v.contains('lightgbm')) return 'LightGBM';
     if (v.contains('xgb')) return 'XGBoost';
+    if (v.contains('arima')) return 'ARIMA';
+    if (v.contains('linear')) return 'Linear Regression';
     return modelVersion ?? 'Model';
   }
 
@@ -210,5 +212,75 @@ class ForecastService {
       debugPrint('Failed to load forecast cache: $e');
       return null;
     }
+  }
+}
+
+/// One row of `forecast_summaries` (written by wacky_forecast.py):
+/// a forecast total for tomorrow, each of the next 4 weeks, or 30 days.
+class ForecastSummary {
+  final String period; // tomorrow | week_1..week_4 | next_30d
+  final DateTime start;
+  final DateTime end;
+  final double predicted;
+  final double low;
+  final double high;
+  final double knownOrders;
+  final String modelVersion;
+
+  const ForecastSummary({
+    required this.period,
+    required this.start,
+    required this.end,
+    required this.predicted,
+    required this.low,
+    required this.high,
+    required this.knownOrders,
+    required this.modelVersion,
+  });
+
+  String get label => switch (period) {
+        'tomorrow' => 'Tomorrow',
+        'week_1' => 'Next 7 days',
+        'week_2' => 'Week 2',
+        'week_3' => 'Week 3',
+        'week_4' => 'Week 4',
+        'next_30d' => 'Next 30 days',
+        _ => period,
+      };
+
+  static const order = ['tomorrow', 'week_1', 'week_2', 'week_3', 'week_4', 'next_30d'];
+
+  /// Newest run's primary-model rows, in [order].
+  static Future<List<ForecastSummary>> loadLatest() async {
+    final db = Supabase.instance.client;
+    final latest = await db
+        .from('forecast_summaries')
+        .select('run_date')
+        .eq('is_primary', true)
+        .order('run_date', ascending: false)
+        .limit(1);
+    final list = List<Map<String, dynamic>>.from(latest as List);
+    if (list.isEmpty) return const [];
+    final rows = await db
+        .from('forecast_summaries')
+        .select()
+        .eq('is_primary', true)
+        .eq('run_date', list.first['run_date']);
+    double n(dynamic v) => (v as num?)?.toDouble() ?? 0;
+    final out = [
+      for (final r in List<Map<String, dynamic>>.from(rows as List))
+        ForecastSummary(
+          period: '${r['period']}',
+          start: DateTime.parse('${r['start_date']}'),
+          end: DateTime.parse('${r['end_date']}'),
+          predicted: n(r['predicted_gallons']),
+          low: n(r['low_gallons']),
+          high: n(r['high_gallons']),
+          knownOrders: n(r['known_orders_gallons']),
+          modelVersion: '${r['model_version'] ?? ''}',
+        ),
+    ];
+    out.sort((a, b) => order.indexOf(a.period).compareTo(order.indexOf(b.period)));
+    return out;
   }
 }

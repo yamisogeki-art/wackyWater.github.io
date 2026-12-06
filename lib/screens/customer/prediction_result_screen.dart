@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../services/translations.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/format.dart';
 import 'household_info_screen.dart';
@@ -8,7 +9,7 @@ class PredictionResultScreen extends StatelessWidget {
   final DateTime? nextOrderDate;
   final int? recommendedGallons;
 
-  const PredictionResultScreen({
+  PredictionResultScreen({
     super.key,
     required this.nextOrderDate,
     required this.recommendedGallons,
@@ -20,10 +21,10 @@ class PredictionResultScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: Colors.white,
-      appBar: AppBar(title: const Text('Next Order Estimate')),
+      appBar: AppBar(title: Text(tr('Next Order Estimate'))),
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(28, 24, 28, 20),
+          padding: EdgeInsets.fromLTRB(28, 24, 28, 20),
           child: hasEstimate ? _buildResult(context) : _buildNoData(context),
         ),
       ),
@@ -38,35 +39,34 @@ class PredictionResultScreen extends StatelessWidget {
           width: 100,
           height: 100,
           decoration: BoxDecoration(color: Colors.orange[50], shape: BoxShape.circle),
-          child: const Icon(Icons.info_outline, size: 50, color: Colors.orange),
+          child: Icon(Icons.info_outline, size: 50, color: Colors.orange),
         ),
-        const SizedBox(height: 28),
-        const Text(
-          'Save your household information first',
+        SizedBox(height: 28),
+        Text(
+          tr('Save your household information first'),
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
         ),
-        const SizedBox(height: 12),
-        const Text(
-          "We need your usual order frequency and gallons per order "
-          "to estimate when you'll need your next delivery.",
+        SizedBox(height: 12),
+        Text(
+          tr('We need your usual order frequency and gallons per order to estimate when you\'ll need your next delivery.'),
           textAlign: TextAlign.center,
           style: TextStyle(color: AppColors.textMuted),
         ),
-        const SizedBox(height: 28),
+        SizedBox(height: 28),
         ElevatedButton(
           onPressed: () {
             Navigator.pushReplacement(
               context,
-              MaterialPageRoute(builder: (_) => const HouseholdInfoScreen()),
+              MaterialPageRoute(builder: (_) => HouseholdInfoScreen()),
             );
           },
           style: ElevatedButton.styleFrom(
             backgroundColor: AppColors.primary,
-            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+            padding: EdgeInsets.symmetric(horizontal: 32, vertical: 16),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
-          child: const Text('ADD HOUSEHOLD INFO', style: TextStyle(color: Colors.white)),
+          child: Text(tr('ADD HOUSEHOLD INFO'), style: TextStyle(color: Colors.white)),
         ),
       ],
     );
@@ -76,52 +76,52 @@ class PredictionResultScreen extends StatelessWidget {
     final days = _daysUntil(nextOrderDate!);
     return Column(
       children: [
-        const Spacer(),
+        Spacer(),
         Container(
           width: 110,
           height: 110,
-          decoration: const BoxDecoration(color: Color(0xFFEEF1F6), shape: BoxShape.circle),
-          child: const Icon(Icons.calendar_month, size: 54, color: AppColors.primary),
+          decoration: BoxDecoration(color: Color(0xFFEEF1F6), shape: BoxShape.circle),
+          child: Icon(Icons.calendar_month, size: 54, color: AppColors.primary),
         ),
-        const SizedBox(height: 26),
-        const Text(
-          'You will probably need water again on',
+        SizedBox(height: 26),
+        Text(
+          tr('You will probably need water again on'),
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 16, color: AppColors.textMuted),
         ),
-        const SizedBox(height: 10),
+        SizedBox(height: 10),
         Text(
           formatLongDate(nextOrderDate!),
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+          style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
         ),
         Text(
           _relativeLabel(days),
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 15, color: AppColors.successGreen, fontWeight: FontWeight.bold),
+          style: TextStyle(fontSize: 15, color: AppColors.successGreen, fontWeight: FontWeight.bold),
         ),
-        const SizedBox(height: 32),
-        const Text(
-          'Recommended Quantity',
+        SizedBox(height: 32),
+        Text(
+          tr('Recommended Quantity'),
           style: TextStyle(fontSize: 15, color: AppColors.primary, fontWeight: FontWeight.bold),
         ),
-        const SizedBox(height: 8),
+        SizedBox(height: 8),
         Text(
-          '$recommendedGallons ${recommendedGallons == 1 ? 'gallon' : 'gallons'}',
-          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+          '${recommendedGallons} ${recommendedGallons == 1 ? tr('gallon') : tr('gallons')}',
+          style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
         ),
-        const SizedBox(height: 32),
+        SizedBox(height: 32),
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(16),
           decoration: BoxDecoration(color: AppColors.panelGray, borderRadius: BorderRadius.circular(12)),
-          child: const Text(
-            'Estimated from your last delivery and the order frequency you saved in Household Information. Update it there if your habits change.',
+          child: Text(
+            tr('Estimated from your last delivery and the order frequency you saved in Household Information. Update it there if your habits change.'),
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: AppColors.textMuted, height: 1.4),
           ),
         ),
-        const Spacer(),
+        Spacer(),
         SizedBox(
           width: double.infinity,
           height: 52,
@@ -129,7 +129,7 @@ class PredictionResultScreen extends StatelessWidget {
             onPressed: () {
               Navigator.pushReplacement(
                 context,
-                MaterialPageRoute(builder: (_) => const OrderWaterScreen()),
+                MaterialPageRoute(builder: (_) => OrderWaterScreen()),
               );
             },
             style: ElevatedButton.styleFrom(
@@ -137,7 +137,7 @@ class PredictionResultScreen extends StatelessWidget {
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
-            child: const Text('ORDER NOW', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            child: Text(tr('ORDER NOW'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           ),
         ),
       ],
@@ -154,6 +154,6 @@ class PredictionResultScreen extends StatelessWidget {
     if (days < 0) return '(overdue)';
     if (days == 0) return '(today)';
     if (days == 1) return '(tomorrow)';
-    return '(In $days days)';
+    return tr('(In {0} days)', [days]);
   }
 }

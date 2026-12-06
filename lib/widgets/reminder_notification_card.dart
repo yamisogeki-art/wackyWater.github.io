@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/translations.dart';
 import '../theme/app_colors.dart';
 
 /// In-app version of the "Reminder Notification" mockup: shown on the
@@ -9,7 +10,7 @@ class ReminderNotificationCard extends StatelessWidget {
   final int daysUntil;
   final VoidCallback onTap;
 
-  const ReminderNotificationCard({
+  ReminderNotificationCard({
     super.key,
     required this.gallons,
     required this.daysUntil,
@@ -19,14 +20,13 @@ class ReminderNotificationCard extends StatelessWidget {
   String get _message {
     final String when;
     if (daysUntil < 0) {
-      when = 'now - you may already be running low';
+      when = tr('now - you may already be running low');
     } else if (daysUntil == 0) {
-      when = 'today';
+      when = tr('today');
     } else {
-      when = 'within $daysUntil ${daysUntil == 1 ? 'day' : 'days'}';
+      when = tr('within {0} {1}', [daysUntil, daysUntil == 1 ? tr('day') : tr('days')]);
     }
-    return 'Based on your usual schedule, you may need '
-        '$gallons ${gallons == 1 ? 'gallon' : 'gallons'} $when. Order now?';
+    return tr('Based on your usual schedule, you may need {0} {1} {2}. Order now?', [gallons, gallons == 1 ? tr('gallon') : tr('gallons'), when]);
   }
 
   @override
@@ -38,28 +38,28 @@ class ReminderNotificationCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(18),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: EdgeInsets.all(14),
           child: Row(
             children: [
               Container(
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-                child: const Icon(Icons.event_outlined, color: AppColors.primary, size: 21),
+                child: Icon(Icons.event_outlined, color: AppColors.primary, size: 21),
               ),
-              const SizedBox(width: 12),
+              SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Refill reminder',
+                    Text(tr('Refill reminder'),
                         style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF0C4A6E))),
-                    const SizedBox(height: 2),
-                    Text(_message, style: const TextStyle(fontSize: 13, height: 1.35, color: Color(0xFF0C4A6E))),
+                    SizedBox(height: 2),
+                    Text(_message, style: TextStyle(fontSize: 13, height: 1.35, color: Color(0xFF0C4A6E))),
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right, color: AppColors.primary),
+              Icon(Icons.chevron_right, color: AppColors.primary),
             ],
           ),
         ),

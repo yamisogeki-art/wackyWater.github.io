@@ -257,6 +257,11 @@ drop trigger if exists delivery_requests_guard on public.delivery_requests;
 create trigger delivery_requests_guard before insert or update on public.delivery_requests
   for each row execute function public.delivery_requests_guard();
 
+-- Admins assign orders straight from the app (Delivery Requests screen).
+drop policy if exists "admins manage delivery requests" on public.delivery_requests;
+create policy "admins manage delivery requests" on public.delivery_requests
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
 -- Sales: written only by complete_delivery()/submit_today_batch() or the admin.
 create or replace function public.customer_transactions_guard() returns trigger
 language plpgsql security definer set search_path = public as $$

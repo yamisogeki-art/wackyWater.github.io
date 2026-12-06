@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/translations.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -7,7 +8,7 @@ class InputValidators {
   /// Ensures field is not empty or whitespace only.
   static String? required(String? value, {String fieldName = 'This field'}) {
     if (value == null || value.trim().isEmpty) {
-      return '$fieldName is required. Please try again.';
+      return tr('{0} is required. Please try again.', [fieldName]);
     }
     return null;
   }
@@ -22,7 +23,7 @@ class InputValidators {
     // "Ma. Cristina Peña" or "Dela Cruz-Santos".
     final regex = RegExp(r"^[\p{L}\s.'-]+$", unicode: true);
     if (!regex.hasMatch(trimmed)) {
-      return '$fieldName can only contain letters, spaces and . \' -. Please try again.';
+      return tr('{0} can only contain letters, spaces and . \' -. Please try again.', [fieldName]);
     }
     return null;
   }
@@ -32,10 +33,10 @@ class InputValidators {
     final req = required(value, fieldName: fieldName);
     if (req != null) return req;
     final trimmed = value!.trim();
-    if (trimmed.length > max) return '$fieldName cannot exceed $max characters.';
+    if (trimmed.length > max) return tr('{0} cannot exceed {1} characters.', [fieldName, max]);
     final regex = RegExp(r"^[\p{L}\p{N}\s.,'#()/&-]+$", unicode: true);
     if (!regex.hasMatch(trimmed)) {
-      return '$fieldName contains characters that are not allowed.';
+      return tr('{0} contains characters that are not allowed.', [fieldName]);
     }
     return null;
   }
@@ -48,7 +49,7 @@ class InputValidators {
     final trimmed = value!.trim();
     final regex = RegExp(r'^[0-9]+$');
     if (!regex.hasMatch(trimmed)) {
-      return '$fieldName must contain numbers only. Please try again.';
+      return tr('{0} must contain numbers only. Please try again.', [fieldName]);
     }
     return null;
   }
@@ -66,7 +67,7 @@ class InputValidators {
     final pattern = allowSpaces ? r'^[a-zA-Z0-9\s]+$' : r'^[a-zA-Z0-9]+$';
     final regex = RegExp(pattern);
     if (!regex.hasMatch(trimmed)) {
-      return '$fieldName must contain letters and numbers only. Please try again.';
+      return tr('{0} must contain letters and numbers only. Please try again.', [fieldName]);
     }
     return null;
   }
@@ -84,15 +85,15 @@ class InputValidators {
     final trimmed = value!.trim();
     final parsed = double.tryParse(trimmed);
     if (parsed == null) {
-      return 'Please enter a valid number for $fieldName. Please try again.';
+      return tr('Please enter a valid number for {0}. Please try again.', [fieldName]);
     }
 
     if (min != null && parsed < min) {
-      return '$fieldName must be at least $min. Please try again.';
+      return tr('{0} must be at least {1}. Please try again.', [fieldName, min]);
     }
 
     if (max != null && parsed > max) {
-      return '$fieldName cannot exceed $max. Please try again.';
+      return tr('{0} cannot exceed {1}. Please try again.', [fieldName, max]);
     }
 
     return null;
@@ -100,26 +101,26 @@ class InputValidators {
 
   /// Validates standard email address format.
   static String? email(String? value) {
-    final req = required(value, fieldName: 'Email address');
+    final req = required(value, fieldName: tr('Email address'));
     if (req != null) return req;
 
     final trimmed = value!.trim();
     final regex = RegExp(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$');
     if (!regex.hasMatch(trimmed)) {
-      return 'Please enter a valid email address (e.g. user@example.com). Please try again.';
+      return tr('Please enter a valid email address (e.g. user@example.com). Please try again.');
     }
     return null;
   }
 
   /// Philippine mobile number: 09XXXXXXXXX or +639XXXXXXXXX.
   static String? phone(String? value) {
-    final req = required(value, fieldName: 'Phone number');
+    final req = required(value, fieldName: tr('Phone number'));
     if (req != null) return req;
 
     final trimmed = value!.trim().replaceAll(RegExp(r'[\s-]'), '');
     final regex = RegExp(r'^(09\d{9}|\+639\d{9})$');
     if (!regex.hasMatch(trimmed)) {
-      return 'Enter a mobile number like 09171234567.';
+      return tr('Enter a mobile number like 09171234567.');
     }
     return null;
   }
@@ -135,7 +136,7 @@ class InputValidators {
     String fieldName = 'This field',
   }) {
     if (value == null || value.trim().length < min) {
-      return '$fieldName must be at least $min characters long. Please try again.';
+      return tr('{0} must be at least {1} characters long. Please try again.', [fieldName, min]);
     }
     return null;
   }
@@ -147,30 +148,30 @@ class InputValidators {
     String fieldName = 'This field',
   }) {
     if (value != null && value.trim().length > max) {
-      return '$fieldName cannot exceed $max characters. Please try again.';
+      return tr('{0} cannot exceed {1} characters. Please try again.', [fieldName, max]);
     }
     return null;
   }
 
   /// Validates password strength (min 8 chars, 1 uppercase, 1 lowercase, 1 number, 1 special char).
   static String? password(String? value) {
-    final req = required(value, fieldName: 'Password');
+    final req = required(value, fieldName: tr('Password'));
     if (req != null) return req;
 
     if (value!.length < 8) {
-      return 'Password must be at least 8 characters long. Please try again.';
+      return tr('Password must be at least 8 characters long. Please try again.');
     }
     if (!value.contains(RegExp(r'[A-Z]'))) {
-      return 'Password must contain at least one uppercase letter (A-Z). Please try again.';
+      return tr('Password must contain at least one uppercase letter (A-Z). Please try again.');
     }
     if (!value.contains(RegExp(r'[a-z]'))) {
-      return 'Password must contain at least one lowercase letter (a-z). Please try again.';
+      return tr('Password must contain at least one lowercase letter (a-z). Please try again.');
     }
     if (!value.contains(RegExp(r'[0-9]'))) {
-      return 'Password must contain at least one number (0-9). Please try again.';
+      return tr('Password must contain at least one number (0-9). Please try again.');
     }
     if (!value.contains(RegExp(r'[!@#$%^&*(),.?":{}|<>]'))) {
-      return 'Password must contain at least one special character (!@#\$%). Please try again.';
+      return tr('Password must contain at least one special character (!@#\$%). Please try again.');
     }
     return null;
   }
@@ -224,11 +225,11 @@ class InputErrorHandler {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         content: Text(
           message,
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w500),
         ),
         action: onRetry != null
             ? SnackBarAction(
-                label: 'TRY AGAIN',
+                label: tr('TRY AGAIN'),
                 textColor: Colors.yellowAccent,
                 onPressed: onRetry,
               )
@@ -254,35 +255,35 @@ class InputErrorHandler {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
-            const Icon(Icons.error_outline, color: Colors.red, size: 28),
-            const SizedBox(width: 10),
+            Icon(Icons.error_outline, color: Colors.red, size: 28),
+            SizedBox(width: 10),
             Expanded(
               child: Text(
                 title,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
               ),
             ),
           ],
         ),
         content: Text(
           message,
-          style: const TextStyle(fontSize: 14, color: Color(0xFF334155)),
+          style: TextStyle(fontSize: 14, color: Color(0xFF334155)),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+            child: Text(tr('Cancel'), style: TextStyle(color: Colors.grey)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0284C7),
+              backgroundColor: Color(0xFF0284C7),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
             onPressed: () {
               Navigator.pop(dialogContext);
               if (onRetry != null) onRetry();
             },
-            child: const Text('Try Again', style: TextStyle(color: Colors.white)),
+            child: Text(tr('Try Again'), style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -291,24 +292,24 @@ class InputErrorHandler {
 
   /// Transforms raw exceptions into readable error prompt strings.
   static String parseError(dynamic error) {
-    if (error == null) return 'An error occurred. Please try again.';
+    if (error == null) return tr('An error occurred. Please try again.');
     final str = error.toString();
     if (str.contains('network') || str.contains('SocketException')) {
-      return 'Network error detected. Please check your connection and try again.';
+      return tr('Network error detected. Please check your connection and try again.');
     }
     if (str.contains('Invalid input')) {
-      return 'Invalid input format. Please try again.';
+      return tr('Invalid input format. Please try again.');
     }
     if (error is PostgrestException) {
       if (error.code == '42501' || error.message.contains('row-level security')) {
-        return 'You are not allowed to do that.';
+        return tr('You are not allowed to do that.');
       }
       // Messages raised by our own SQL functions are written for users.
       return error.message;
     }
     if (error is AuthException) return error.message;
     if (str.contains('row-level security')) {
-      return 'You are not allowed to do that.';
+      return tr('You are not allowed to do that.');
     }
     return str.replaceAll('Exception: ', '');
   }

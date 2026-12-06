@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import '../../services/admin_notification_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/delivery_fee_service.dart';
@@ -330,6 +331,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
           style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, height: 1.2, letterSpacing: 0.3),
         ),
         actions: [
+          const AdminNotificationBell(color: _ink),
           Container(
             margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
             decoration: BoxDecoration(color: const Color(0xFFEA580C), borderRadius: BorderRadius.circular(10)),

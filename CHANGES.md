@@ -24,6 +24,16 @@ Version 1.3.0+17 → 1.4.0+18. Your choices: **fixes + cleanup**, **delivery fee
    Build the app with `--dart-define=FORECAST_API_KEY=<new key>`.
 8. Install the new app on **every** phone at the same time as step 3: old app versions can no
    longer place orders or write sales directly (the database now refuses it).
+9. **Check your auth screens.** The SQL locks `email_otps`, `registration_attempts` and
+   `password_reset_logs` so only your Edge Functions can use them. Search your
+   `login_screen.dart`, `register_screen.dart` and `forgot_password_screen.dart` for those
+   three names. If one of them reads or writes a table directly, registration or password
+   reset will fail. Undo it for that table with
+   `alter table public.<table> disable row level security;` (or move that step into the Edge Function).
+
+**Assigning orders:** the Delivery Requests screen now updates the orders itself instead of
+calling `admin_assign_orders`. The SQL adds an admin-only rule for this. If that function
+exists in your database it is simply no longer used.
 
 ---
 
@@ -140,3 +150,69 @@ To check for overlap:
   `LSApplicationQueriesSchemes` with `tel`.
 - Background tracking (screen off) needs a foreground service + `ACCESS_BACKGROUND_LOCATION`
   and the driver's consent; not included.
+
+## Update: walk-in confirmation + day filters (2026-12-07)
+
+Run `supabase/02_walk_in_confirmation.sql` once, after 01.
+
+- Walk-in sales: only drivers record them. The server sets Expected (gallons × price);
+  the driver enters Collected (blank = expected). The admin can no longer add walk-ins:
+  Admin › Walk-in Sales shows Expected / Collected / Remitted per sale, and the admin types
+  the amount received and presses Confirm (or "Confirm all that match"). Confirmed sales
+  are locked; walk-in sales can never be edited or deleted from the app.
+- Day filter: every records screen has "Pick a day" (full record of one day) next to
+  All / Today / 7 days / 30 days / Custom: customer Order History, driver History and
+  Sales records, admin Emergency reports, Gallon Logs, Walk-in, Payments, Ledger,
+  Damaged gallons, Customers. Admin Sales Records' "Today" tab is now "By day" with
+  ◀ date ▶ to move to any day.
+
+## Update: 5 forecasting models (2026-12-07)
+
+- forecasting/wacky_forecast.py trains and saves 5 daily-total models: LSTM, LightGBM, XGBoost,
+  ARIMA (seasonal, 7-day cycle) and Linear Regression, plus a 7-day-average baseline (scores only).
+  `--primary` accepts any of the 5. New dependency: statsmodels (in requirements.txt).
+- Admin › Forecast is now one tab per model (★ = primary): today / tomorrow / 7-day forecasts,
+  chart with the 300-gal target line, weekly/30-day cards (primary model), delivery plan with
+  per-barangay demand, accuracy (backtest vs baseline + live stored-vs-actual) and history.
+- Test on the real gallon_logs-v3 history (Oct 1 – Nov 29, 2026 hold-out, no weather):
+  WAPE  Linear 37.2% · XGBoost 38.0% · LightGBM 38.1% · ARIMA 38.3% · baseline 40.8%.
+  LSTM not tested here (TensorFlow not installed in the sandbox).
+
+## Update: admin notifications, barangay filter, cancel fix (2026-12-07)
+
+Run `supabase/03_notifications_and_fixes.sql` once, after 01 and 02.
+
+- FIX: "violates check constraint delivery_requests_status_check" when cancelling. The old
+  status rule from the original database is removed; only the 5-status rule stays.
+- FIX: delivered orders showing ₱0.00 in the customer's Order History (0 is now treated as missing).
+- Admin notifications: the database records new orders, cancellations, deliveries, submitted
+  driver records, walk-in sales, emergency reports and damaged gallons in `admin_notifications`.
+  The admin app shows them as Android notifications (while the app is open or in the background),
+  a bell with the unread count on the dashboard, a "Notifications" item in the menu, and a list
+  with Date / Barangay / Type filters. Tapping one opens the related screen.
+- Barangay filter (next to the date filter): customer Order History, driver History and Sales
+  records, driver and admin Walk-in, admin Sales Records (By day + Gallon Logs), Notifications.
+
+### Android setup for notifications (flutter_local_notifications)
+
+1. android/app/src/main/AndroidManifest.xml, inside <manifest>, above <application>:
+       <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+2. android/app/build.gradle.kts (Kotlin):
+       android {
+           compileOptions {
+               isCoreLibraryDesugaringEnabled = true
+               sourceCompatibility = JavaVersion.VERSION_11
+               targetCompatibility = JavaVersion.VERSION_11
+           }
+       }
+       dependencies {
+           coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+       }
+   or android/app/build.gradle (Groovy):
+       android { compileOptions { coreLibraryDesugaringEnabled true } }
+       dependencies { coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4' }
+3. flutter pub get, then rebuild (a hot reload is not enough).
+
+Limit: when the admin app is fully closed (swiped away), Android stops it, so alerts show the
+next time it opens (the bell and list still have them). Alerts on a closed app need Firebase
+Cloud Messaging (Firebase project + google-services.json + a Supabase function).

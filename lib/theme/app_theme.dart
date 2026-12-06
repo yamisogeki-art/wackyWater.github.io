@@ -26,9 +26,9 @@ class AppTheme {
     const buttonSize = Size(64, 52);
 
     OutlineInputBorder inputBorder(Color c, [double w = 1.5]) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(_radius),
-      borderSide: BorderSide(color: c, width: w),
-    );
+          borderRadius: BorderRadius.circular(_radius),
+          borderSide: BorderSide(color: c, width: w),
+        );
 
     return base.copyWith(
       colorScheme: ColorScheme.fromSeed(
@@ -141,13 +141,13 @@ class AppTheme {
         backgroundColor: Colors.white,
         indicatorColor: AppColors.mist,
         iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
-          color: states.contains(WidgetState.selected) ? accent : const Color(0xFF64748B),
-        )),
+              color: states.contains(WidgetState.selected) ? accent : const Color(0xFF64748B),
+            )),
         labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
-          fontSize: 11,
-          fontWeight: states.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w600,
-          color: states.contains(WidgetState.selected) ? accent : const Color(0xFF64748B),
-        )),
+              fontSize: 11,
+              fontWeight: states.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w600,
+              color: states.contains(WidgetState.selected) ? accent : const Color(0xFF64748B),
+            )),
       ),
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
         backgroundColor: Colors.white,
@@ -187,9 +187,9 @@ class AppTheme {
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-                (s) => s.contains(WidgetState.selected) ? Colors.white : null),
+            (s) => s.contains(WidgetState.selected) ? Colors.white : null),
         trackColor: WidgetStateProperty.resolveWith(
-                (s) => s.contains(WidgetState.selected) ? accent : null),
+            (s) => s.contains(WidgetState.selected) ? accent : null),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(color: accent, linearTrackColor: AppColors.mist),
       dividerTheme: const DividerThemeData(space: 1, thickness: 1, color: AppColors.borderSoft),

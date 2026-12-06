@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../services/translations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/language_service.dart';
 import '../../theme/app_colors.dart';
@@ -58,36 +59,36 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Edit Account Details', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(tr('Edit Account Details'), style: TextStyle(fontWeight: FontWeight.bold)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: nameC,
-              decoration: const InputDecoration(labelText: 'Full Name', border: OutlineInputBorder()),
+              decoration: InputDecoration(labelText: tr('Full Name'), border: OutlineInputBorder()),
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             TextField(
               controller: phoneC,
               keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Phone Number', border: OutlineInputBorder()),
+              decoration: InputDecoration(labelText: tr('Phone Number'), border: OutlineInputBorder()),
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: 12),
             InputDecorator(
-              decoration: const InputDecoration(labelText: 'Email Address', border: OutlineInputBorder()),
-              child: Text(_email ?? 'No email', style: const TextStyle(color: Colors.black54)),
+              decoration: InputDecoration(labelText: tr('Email Address'), border: OutlineInputBorder()),
+              child: Text(_email ?? tr('No email'), style: TextStyle(color: Colors.black54)),
             ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
+            child: Text(tr('Cancel'), style: TextStyle(color: Colors.black54)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
             onPressed: () async {
-              final nameErr = InputValidators.lettersOnly(nameC.text, fieldName: 'Full name');
+              final nameErr = InputValidators.lettersOnly(nameC.text, fieldName: tr('Full name'));
               final phoneErr = InputValidators.optionalPhone(phoneC.text);
               if (nameErr != null || phoneErr != null) {
                 ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(nameErr ?? phoneErr!)));
@@ -103,11 +104,11 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
               } catch (e) {
                 if (dialogContext.mounted) {
                   ScaffoldMessenger.of(dialogContext)
-                      .showSnackBar(SnackBar(content: Text('Could not save: ${friendlyError(e)}')));
+                      .showSnackBar(SnackBar(content: Text(tr('Could not save: {0}', [friendlyError(e)]))));
                 }
               }
             },
-            child: const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(tr('Save Changes'), style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -120,7 +121,7 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
       await _loadProfile();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(backgroundColor: Color(0xFF10B981), content: Text('Account details updated successfully.')),
+          SnackBar(backgroundColor: Color(0xFF10B981), content: Text(tr('Account details updated successfully.'))),
         );
       }
     }
@@ -131,13 +132,13 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
       context: context,
       builder: (c) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-        content: SingleChildScrollView(child: Text(content, style: const TextStyle(fontSize: 13.5, height: 1.4))),
+        title: Text(title, style: TextStyle(fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(child: Text(content, style: TextStyle(fontSize: 13.5, height: 1.4))),
         actions: [
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(c),
-            child: const Text('Close'),
+            child: Text(tr('Close')),
           ),
         ],
       ),
@@ -152,9 +153,9 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
         return WaterRippleScaffold(
           appBar: AppBar(title: Text(LanguageService.t('settings'))),
           body: _isLoading
-              ? const Center(child: CircularProgressIndicator())
+              ? Center(child: CircularProgressIndicator())
               : ListView(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.all(20),
                   children: [
                     // SECTION 1: ACCOUNT
                     _sectionHeader(LanguageService.t('account')),
@@ -163,31 +164,31 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                       child: Column(
                         children: [
                           ListTile(
-                            leading: const Icon(Icons.person_outline, color: AppColors.primary),
-                            title: const Text('Account Name', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                            subtitle: Text(_fullName ?? 'Customer Name', style: const TextStyle(color: Color(0xFF64748B))),
-                            trailing: const Icon(Icons.edit, size: 18, color: AppColors.primary),
+                            leading: Icon(Icons.person_outline, color: AppColors.primary),
+                            title: Text(tr('Account Name'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            subtitle: Text(_fullName ?? tr('Customer Name'), style: TextStyle(color: Color(0xFF64748B))),
+                            trailing: Icon(Icons.edit, size: 18, color: AppColors.primary),
                             onTap: _editAccountDialog,
                           ),
-                          const Divider(height: 1),
+                          Divider(height: 1),
                           ListTile(
-                            leading: const Icon(Icons.phone_outlined, color: AppColors.primary),
-                            title: const Text('Phone Number', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                            subtitle: Text(_phone ?? 'No phone set', style: const TextStyle(color: Color(0xFF64748B))),
-                            trailing: const Icon(Icons.edit, size: 18, color: AppColors.primary),
+                            leading: Icon(Icons.phone_outlined, color: AppColors.primary),
+                            title: Text(tr('Phone Number'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            subtitle: Text(_phone ?? tr('No phone set'), style: TextStyle(color: Color(0xFF64748B))),
+                            trailing: Icon(Icons.edit, size: 18, color: AppColors.primary),
                             onTap: _editAccountDialog,
                           ),
-                          const Divider(height: 1),
+                          Divider(height: 1),
                           ListTile(
-                            leading: const Icon(Icons.email_outlined, color: AppColors.primary),
-                            title: const Text('Email Address', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                            subtitle: Text(_email ?? 'No email', style: const TextStyle(color: Color(0xFF64748B))),
+                            leading: Icon(Icons.email_outlined, color: AppColors.primary),
+                            title: Text(tr('Email Address'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            subtitle: Text(_email ?? tr('No email'), style: TextStyle(color: Color(0xFF64748B))),
                           ),
                         ],
                       ),
                     ),
 
-                    const SizedBox(height: 24),
+                    SizedBox(height: 24),
 
                     // SECTION 3: PREFERENCES
                     _sectionHeader(LanguageService.t('preferences')),
@@ -196,44 +197,44 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                       child: Column(
                         children: [
                           ListTile(
-                            leading: const Icon(Icons.translate_outlined, color: AppColors.primary),
-                            title: const Text('Language', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            leading: Icon(Icons.translate_outlined, color: AppColors.primary),
+                            title: Text(tr('Language'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                             subtitle: Text(
                               currentLang == AppLanguage.english
-                                  ? 'English'
+                                  ? tr('English')
                                   : currentLang == AppLanguage.tagalog
-                                      ? 'Tagalog'
-                                      : 'Bisaya',
-                              style: const TextStyle(color: Color(0xFF64748B)),
+                                      ? tr('Tagalog')
+                                      : tr('Bisaya'),
+                              style: TextStyle(color: Color(0xFF64748B)),
                             ),
                             trailing: DropdownButton<AppLanguage>(
                               value: currentLang,
-                              underline: const SizedBox.shrink(),
-                              items: const [
-                                DropdownMenuItem(value: AppLanguage.english, child: Text('English')),
-                                DropdownMenuItem(value: AppLanguage.tagalog, child: Text('Tagalog')),
-                                DropdownMenuItem(value: AppLanguage.bisaya, child: Text('Bisaya')),
+                              underline: SizedBox.shrink(),
+                              items: [
+                                DropdownMenuItem(value: AppLanguage.english, child: Text(tr('English'))),
+                                DropdownMenuItem(value: AppLanguage.tagalog, child: Text(tr('Tagalog'))),
+                                DropdownMenuItem(value: AppLanguage.bisaya, child: Text(tr('Bisaya'))),
                               ],
                               onChanged: (v) {
                                 if (v != null) LanguageService.currentLanguage.value = v;
                               },
                             ),
                           ),
-                          const Divider(height: 1),
+                          Divider(height: 1),
                           ValueListenableBuilder<AppFontSize>(
                             valueListenable: LanguageService.currentFontSize,
                             builder: (context, fontSize, _) {
                               return ListTile(
-                                leading: const Icon(Icons.format_size_outlined, color: AppColors.primary),
-                                title: const Text('Font Size', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                                subtitle: Text(fontSize.name.toUpperCase(), style: const TextStyle(color: Color(0xFF64748B))),
+                                leading: Icon(Icons.format_size_outlined, color: AppColors.primary),
+                                title: Text(tr('Font Size'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                                subtitle: Text(tr('${fontSize.name[0].toUpperCase()}${fontSize.name.substring(1)}').toUpperCase(), style: TextStyle(color: Color(0xFF64748B))),
                                 trailing: DropdownButton<AppFontSize>(
                                   value: fontSize,
-                                  underline: const SizedBox.shrink(),
-                                  items: const [
-                                    DropdownMenuItem(value: AppFontSize.small, child: Text('Small')),
-                                    DropdownMenuItem(value: AppFontSize.medium, child: Text('Medium')),
-                                    DropdownMenuItem(value: AppFontSize.large, child: Text('Large')),
+                                  underline: SizedBox.shrink(),
+                                  items: [
+                                    DropdownMenuItem(value: AppFontSize.small, child: Text(tr('Small'))),
+                                    DropdownMenuItem(value: AppFontSize.medium, child: Text(tr('Medium'))),
+                                    DropdownMenuItem(value: AppFontSize.large, child: Text(tr('Large'))),
                                   ],
                                   onChanged: (v) {
                                     if (v != null) LanguageService.currentFontSize.value = v;
@@ -246,7 +247,7 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 24),
+                    SizedBox(height: 24),
 
                     // SECTION 4: LEGAL & INFO
                     _sectionHeader(LanguageService.t('legal_info')),
@@ -255,41 +256,32 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                       child: Column(
                         children: [
                           ListTile(
-                            leading: const Icon(Icons.description_outlined, color: AppColors.primary),
-                            title: Text(LanguageService.t('terms'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                            trailing: const Icon(Icons.chevron_right),
+                            leading: Icon(Icons.description_outlined, color: AppColors.primary),
+                            title: Text(LanguageService.t('terms'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            trailing: Icon(Icons.chevron_right),
                             onTap: () => _showInfoModal(
                               LanguageService.t('terms'),
-                              'Terms of Service:\n\n'
-                              '1. Water refills ordered through Wacky Water are delivered to your saved address within our service area (Tungawan, and the covered barangays of R.T. Lim and Ipil).\n'
-                              '2. The delivery fee is charged per gallon and depends on your town (Tungawan, R.T. Lim or Ipil). The price shown before you confirm is the price you pay.\n'
-                              '3. Payment is cash on delivery.\n'
-                              '4. You may cancel an order while it is still pending (before a driver is assigned).',
+                              tr('Terms of Service:\n\n1. Water refills ordered through Wacky Water are delivered to your saved address within our service area (Tungawan, and the covered barangays of R.T. Lim and Ipil).\n2. The delivery fee is charged per gallon and depends on your town (Tungawan, R.T. Lim or Ipil). The price shown before you confirm is the price you pay.\n3. Payment is cash on delivery.\n4. You may cancel an order while it is still pending (before a driver is assigned).'),
                             ),
                           ),
-                          const Divider(height: 1),
+                          Divider(height: 1),
                           ListTile(
-                            leading: const Icon(Icons.privacy_tip_outlined, color: AppColors.primary),
-                            title: Text(LanguageService.t('privacy'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                            trailing: const Icon(Icons.chevron_right),
+                            leading: Icon(Icons.privacy_tip_outlined, color: AppColors.primary),
+                            title: Text(LanguageService.t('privacy'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            trailing: Icon(Icons.chevron_right),
                             onTap: () => _showInfoModal(
                               LanguageService.t('privacy'),
-                              'Privacy Notice (Data Privacy Act of 2012, RA 10173)\n\n'
-                              'What we collect: your name, email, mobile number, saved delivery addresses and their map location, order and payment history, household details you choose to enter, and, during account verification, a photo of your ID and a check that a face appears in your photo.\n\n'
-                              'Why: to deliver your orders, contact you about them, verify accounts, and forecast how much water the station needs. Forecasts use totals per day and per barangay, not your personal details.\n\n'
-                              'Who sees it: station staff and the driver assigned to your order (name, phone and address only). We do not sell or share your data.\n\n'
-                              'How long: while your account is active, and sales records as long as the law requires.\n\n'
-                              'Your rights: you may ask to see, correct or delete your data by contacting the station.',
+                              tr('Privacy Notice (Data Privacy Act of 2012, RA 10173)\n\nWhat we collect: your name, email, mobile number, saved delivery addresses and their map location, order and payment history, household details you choose to enter, and, during account verification, a photo of your ID and a check that a face appears in your photo.\n\nWhy: to deliver your orders, contact you about them, verify accounts, and forecast how much water the station needs. Forecasts use totals per day and per barangay, not your personal details.\n\nWho sees it: station staff and the driver assigned to your order (name, phone and address only). We do not sell or share your data.\n\nHow long: while your account is active, and sales records as long as the law requires.\n\nYour rights: you may ask to see, correct or delete your data by contacting the station.'),
                             ),
                           ),
-                          const Divider(height: 1),
+                          Divider(height: 1),
                           ListTile(
-                            leading: const Icon(Icons.info_outline, color: AppColors.primary),
-                            title: Text(LanguageService.t('about'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                            trailing: const Icon(Icons.chevron_right),
+                            leading: Icon(Icons.info_outline, color: AppColors.primary),
+                            title: Text(LanguageService.t('about'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            trailing: Icon(Icons.chevron_right),
                             onTap: () => _showInfoModal(
                               LanguageService.t('about'),
-                              'About Wacky Water App:\n\nVersion: $kAppVersion\nStation: Libertad, Tungawan, Zamboanga Sibugay\n\nWacky Water brings purified water refills to your doorstep, with delivery scheduling by barangay and machine-learning forecasts of daily demand for the station.',
+                              tr('About Wacky Water App:\n\nVersion: {0}\nStation: Libertad, Tungawan, Zamboanga Sibugay\n\nWacky Water brings purified water refills to your doorstep, with delivery scheduling by barangay and machine-learning forecasts of daily demand for the station.', [kAppVersion]),
                             ),
                           ),
                         ],
@@ -304,10 +296,10 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
 
   Widget _sectionHeader(String title) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8.0, left: 4),
+      padding: EdgeInsets.only(bottom: 8.0, left: 4),
       child: Text(
         title.toUpperCase(),
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
       ),
     );
   }
@@ -316,8 +308,8 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
     return BoxDecoration(
       color: Colors.white,
       borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: const Color(0xFFE2E8F0)),
-      boxShadow: const [BoxShadow(color: Color(0x08000000), blurRadius: 6, offset: Offset(0, 2))],
+      border: Border.all(color: Color(0xFFE2E8F0)),
+      boxShadow: [BoxShadow(color: Color(0x08000000), blurRadius: 6, offset: Offset(0, 2))],
     );
   }
 }

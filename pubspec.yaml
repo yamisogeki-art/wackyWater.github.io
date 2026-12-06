@@ -27,6 +27,7 @@ dependencies:
   google_mlkit_face_detection: ^0.11.0   # KYC face-presence check (Android/iOS only, not web)
   shared_preferences: ^2.3.2
   google_fonts: ^6.2.1          # Plus Jakarta Sans (new theme)
+  flutter_local_notifications: ^19.4.0   # admin alerts on the phone (Android setup: CHANGES.md)
   # Not used by any file in lib/ that was reviewed. Remove them if your
   # login/register screens do not use them either:
   pdf: ^3.11.1

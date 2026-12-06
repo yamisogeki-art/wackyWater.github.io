@@ -1,0 +1,21 @@
+# Runs the forecast every night for free on GitHub, even while Render is asleep.
+# Repo > Settings > Secrets and variables > Actions: add SUPABASE_URL and SUPABASE_SERVICE_KEY.
+name: Nightly forecast
+on:
+  schedule:
+    - cron: "0 15 * * *"   # 15:00 UTC = 11:00 PM Philippine time
+  workflow_dispatch: {}      # adds a "Run workflow" button
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r forecasting/requirements.txt tensorflow-cpu
+      - run: python forecasting/wacky_forecast.py --primary lstm --out forecast_output
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}

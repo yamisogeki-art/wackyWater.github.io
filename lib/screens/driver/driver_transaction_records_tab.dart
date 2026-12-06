@@ -4,6 +4,8 @@ import '../../theme/app_colors.dart';
 import '../../utils/format.dart';
 import '../../utils/validators.dart';
 import '../../widgets/watery_button.dart';
+import '../payments/barangay_filter.dart';
+import '../payments/date_range_filter_bar.dart';
 import '../payments/walk_in_screen.dart';
 
 /// Driver's own sales. Every delivery is recorded by the server when the
@@ -20,6 +22,8 @@ class DriverTransactionRecordsTab extends StatefulWidget {
 
 class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTab> {
   late Stream<List<Map<String, dynamic>>> _stream;
+  DateTimeRange? _range; // null = all dates
+  String? _brgy; // barangay key, null = all
   bool _submitting = false;
   final Set<String> _collapsedDays = {};
 
@@ -131,6 +135,8 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
 
           final byDay = <String, List<Map<String, dynamic>>>{};
           for (final t in rows) {
+            if (!DateRangeFilterBar.contains(_range, _dateOf(t))) continue;
+            if (!matchesBarangay(_brgy, (t['area'] ?? t['location']) as String?)) continue;
             byDay.putIfAbsent(isoDate(_dateOf(t)), () => []).add(t);
           }
           final days = byDay.keys.toList()..sort((a, b) => b.compareTo(a));
@@ -160,9 +166,29 @@ class _DriverTransactionRecordsTabState extends State<DriverTransactionRecordsTa
                   ),
                 ]),
               ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Column(children: [
+                  DateRangeFilterBar(
+                    range: _range,
+                    onChanged: (r) => setState(() {
+                      _range = r;
+                      if (r != null) _collapsedDays.remove(isoDate(r.start)); // open the picked day
+                    }),
+                  ),
+                  const SizedBox(height: 8),
+                  BarangayFilter(
+                    areas: rows.map((t) => (t['area'] ?? t['location']) as String?),
+                    value: _brgy,
+                    onChanged: (v) => setState(() => _brgy = v),
+                  ),
+                ]),
+              ),
               Expanded(
                 child: rows.isEmpty
                     ? const Center(child: Text('No sales recorded yet. Completed deliveries appear here.'))
+                    : days.isEmpty
+                    ? const Center(child: Text('No sales match these filters.'))
                     : ListView(
                         padding: const EdgeInsets.all(16),
                         children: [

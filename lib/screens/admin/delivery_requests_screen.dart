@@ -142,7 +142,7 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
         title: const Text('Assign deliveries?'),
         content: Text(
           'Assign ${targets.length} order${targets.length == 1 ? '' : 's'} ($gallons gal) in $label to ${_driverName(driverId)}?'
-              '${reassigned > 0 ? '\n\n$reassigned of them are already assigned to someone else and will be moved.' : ''}',
+          '${reassigned > 0 ? '\n\n$reassigned of them are already assigned to someone else and will be moved.' : ''}',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
@@ -191,13 +191,13 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
   }
 
   InputDecoration _decoration(String label) => InputDecoration(
-    labelText: label,
-    isDense: true,
-    filled: true,
-    fillColor: Colors.white,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-  );
+        labelText: label,
+        isDense: true,
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      );
 
   Widget _driverDropdown({required String? value, required ValueChanged<String?> onChanged, String label = 'Choose driver'}) {
     return DropdownButtonFormField<String>(
@@ -342,39 +342,39 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child: _selectAll
               ? const Row(children: [
-            Icon(Icons.check_circle, size: 18, color: Color(0xFF0284C7)),
-            SizedBox(width: 6),
-            Expanded(child: Text('Included in "Select All"', style: TextStyle(fontSize: 12.5, color: Color(0xFF0369A1), fontWeight: FontWeight.w600))),
-          ])
+                  Icon(Icons.check_circle, size: 18, color: Color(0xFF0284C7)),
+                  SizedBox(width: 6),
+                  Expanded(child: Text('Included in "Select All"', style: TextStyle(fontSize: 12.5, color: Color(0xFF0369A1), fontWeight: FontWeight.w600))),
+                ])
               : !canAssign
-              ? Text(
-            effectiveDriverId != null ? 'Assigned to ${_driverName(effectiveDriverId)}' : 'Nothing left to assign in this barangay.',
-            style: const TextStyle(fontSize: 12.5, color: Color(0xFF15803D), fontWeight: FontWeight.bold),
-          )
-              : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _driverDropdown(
-                value: effectiveDriverId,
-                label: 'Assign $barangay to',
-                onChanged: (v) => setState(() => _groupDriver[barangay] = v),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 46,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: effectiveDriverId != null ? const Color(0xFF15803D) : const Color(0xFF0284C7),
-                  ),
-                  onPressed: (_busy || effectiveDriverId == null)
-                      ? null
-                      : () => _assign(orders: orders, driverId: effectiveDriverId, label: barangay),
-                  icon: Icon(effectiveDriverId != null ? Icons.check_circle : Icons.person_add_alt_1, size: 18),
-                  label: Text(buttonText, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                ),
-              ),
-            ],
-          ),
+                  ? Text(
+                      effectiveDriverId != null ? 'Assigned to ${_driverName(effectiveDriverId)}' : 'Nothing left to assign in this barangay.',
+                      style: const TextStyle(fontSize: 12.5, color: Color(0xFF15803D), fontWeight: FontWeight.bold),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _driverDropdown(
+                          value: effectiveDriverId,
+                          label: 'Assign $barangay to',
+                          onChanged: (v) => setState(() => _groupDriver[barangay] = v),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 46,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: effectiveDriverId != null ? const Color(0xFF15803D) : const Color(0xFF0284C7),
+                            ),
+                            onPressed: (_busy || effectiveDriverId == null)
+                                ? null
+                                : () => _assign(orders: orders, driverId: effectiveDriverId, label: barangay),
+                            icon: Icon(effectiveDriverId != null ? Icons.check_circle : Icons.person_add_alt_1, size: 18),
+                            label: Text(buttonText, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                          ),
+                        ),
+                      ],
+                    ),
         ),
 
         if (open) ...orders.map(_orderTile),

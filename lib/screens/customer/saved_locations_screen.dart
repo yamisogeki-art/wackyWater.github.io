@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../services/translations.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -39,7 +40,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
   Stream<List> _buildAddressesStream() {
     final customerId = Supabase.instance.client.auth.currentUser?.id;
     if (customerId == null) {
-      return const Stream.empty();
+      return Stream.empty();
     }
     return Supabase.instance.client
         .from('customer_addresses')
@@ -75,8 +76,8 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       if (!serviceEnabled) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please enable GPS / Location services on your device.'),
+            SnackBar(
+              content: Text(tr('Please enable GPS / Location services on your device.')),
             ),
           );
         }
@@ -91,8 +92,8 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
           permission == LocationPermission.deniedForever) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Location permission was denied. Please allow location access.'),
+            SnackBar(
+              content: Text(tr('Location permission was denied. Please allow location access.')),
             ),
           );
         }
@@ -101,15 +102,15 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Locating current position...'),
+          SnackBar(
+            content: Text(tr('Locating current position...')),
             duration: Duration(milliseconds: 1200),
           ),
         );
       }
 
       final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+        locationSettings: LocationSettings(accuracy: LocationAccuracy.high),
       );
       final point = LatLng(position.latitude, position.longitude);
       if (mounted) {
@@ -117,9 +118,9 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
         _mapController.move(point, 16);
         _scheduleDetect(point);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             backgroundColor: Color(0xFF10B981),
-            content: Text('Pinned to your current GPS location!'),
+            content: Text(tr('Pinned to your current GPS location!')),
             duration: Duration(seconds: 2),
           ),
         );
@@ -128,7 +129,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       debugPrint('Error getting current location: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not fetch GPS location: $e')),
+          SnackBar(content: Text(tr('Could not fetch GPS location: {0}', [e]))),
         );
       }
     }
@@ -177,8 +178,8 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
   /// (its usage policy allows about one request per second).
   void _scheduleDetect(LatLng point) {
     _detectDebounce?.cancel();
-    setState(() => _areaHint = 'Detecting barangay...');
-    _detectDebounce = Timer(const Duration(milliseconds: 700), () => _detectArea(point));
+    setState(() => _areaHint = tr('Detecting barangay...'));
+    _detectDebounce = Timer(Duration(milliseconds: 700), () => _detectArea(point));
   }
 
   Future<void> _detectArea(LatLng point) async {
@@ -197,7 +198,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       });
       final response = await http
           .get(uri, headers: {'User-Agent': 'com.wackysmart.app (Wacky Water delivery)'})
-          .timeout(const Duration(seconds: 10));
+          .timeout(Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -219,12 +220,12 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
     setState(() {
       if (matched != null) {
         _selectedArea = matched;
-        _areaHint = 'Detected from your pinned location';
+        _areaHint = tr('Detected from your pinned location');
       } else if (foundName != null) {
         _areaHint =
-        'Detected "$foundName", which is not in the service list. Please choose your barangay.';
+        tr('Detected "{0}", which is not in the service list. Please choose your barangay.', [foundName]);
       } else {
-        _areaHint = "Couldn't detect the barangay. Please choose it from the list.";
+        _areaHint = tr('Couldn\'t detect the barangay. Please choose it from the list.');
       }
     });
   }
@@ -232,19 +233,19 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
   Future<void> _saveLocation() async {
     if (_pickedPoint == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Tap the map or use current location first.')),
+        SnackBar(content: Text(tr('Tap the map or use current location first.'))),
       );
       return;
     }
-    final labelError = InputValidators.label(_labelController.text, fieldName: 'Location label');
+    final labelError = InputValidators.label(_labelController.text, fieldName: tr('Location label'));
     if (labelError != null) {
       InputErrorHandler.showErrorSnackBar(context, labelError);
       return;
     }
     if (_selectedArea == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Select the barangay so delivery routing can group it.'),
+        SnackBar(
+          content: Text(tr('Select the barangay so delivery routing can group it.')),
         ),
       );
       return;
@@ -273,7 +274,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save: ${friendlyError(e)}')),
+          SnackBar(content: Text(tr('Failed to save: {0}', [friendlyError(e)]))),
         );
       }
     } finally {
@@ -282,20 +283,20 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
   }
 
   Future<void> _confirmDeleteLocation(Map<String, dynamic> addr) async {
-    final label = addr['label'] ?? 'Location';
+    final label = addr['label'] ?? tr('Location');
     final id = addr['id'];
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Delete Saved Location?'),
+        title: Text(tr('Delete Saved Location?')),
         content: Text(
-          'Are you sure you want to proceed?\n\nDeleting "$label" cannot be undone.',
+          tr('Are you sure you want to proceed?\n\nDeleting "{0}" cannot be undone.', [label]),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
+            child: Text(tr('Cancel'), style: TextStyle(color: Colors.black54)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -303,7 +304,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
               foregroundColor: Colors.white,
             ),
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Delete', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(tr('Delete'), style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -321,10 +322,10 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       if (deletedRows.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               backgroundColor: Colors.red,
               content: Text(
-                'This location could not be deleted. It may already be removed.',
+                tr('This location could not be deleted. It may already be removed.'),
               ),
             ),
           );
@@ -338,23 +339,23 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
           _savedAddressesStream = _buildAddressesStream();
         });
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             backgroundColor: Colors.red,
-            content: Text('Location deleted successfully.'),
+            content: Text(tr('Location deleted successfully.')),
           ),
         );
       }
     } on PostgrestException catch (e) {
       if (mounted) {
         final msg = e.code == '23503'
-            ? 'This location is linked to an existing order and cannot be deleted.'
-            : 'Failed to delete location: ${e.message}';
+            ? tr('This location is linked to an existing order and cannot be deleted.')
+            : tr('Failed to delete location: {0}', [e.message]);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to delete location: $e')),
+          SnackBar(content: Text(tr('Failed to delete location: {0}', [e]))),
         );
       }
     }
@@ -374,26 +375,26 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Edit Saved Location'),
+          title: Text(tr('Edit Saved Location')),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
                   controller: labelC,
-                  decoration: const InputDecoration(
-                    labelText: 'Location Label',
+                  decoration: InputDecoration(
+                    labelText: tr('Location Label'),
                     border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: 12),
+                SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: selectedArea,
                   isExpanded: true,
                   decoration: InputDecoration(
-                    labelText: 'Barangay / Area',
-                    border: const OutlineInputBorder(),
-                    helperText: selectedArea == null ? 'Choose the barangay from the list' : null,
+                    labelText: tr('Barangay / Area'),
+                    border: OutlineInputBorder(),
+                    helperText: selectedArea == null ? tr('Choose the barangay from the list') : null,
                   ),
                   items: serviceableAreas
                       .map((a) => DropdownMenuItem(value: a, child: Text(a)))
@@ -408,23 +409,23 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
+              child: Text(tr('Cancel'), style: TextStyle(color: Colors.black54)),
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0284C7),
+                backgroundColor: Color(0xFF0284C7),
                 foregroundColor: Colors.white,
               ),
               onPressed: () {
                 if (selectedArea == null || InputValidators.label(labelC.text) != null) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Enter a label and choose the barangay.')),
+                    SnackBar(content: Text(tr('Enter a label and choose the barangay.'))),
                   );
                   return;
                 }
                 Navigator.pop(dialogContext, true);
               },
-              child: const Text('Save Edits', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: Text(tr('Save Edits'), style: TextStyle(fontWeight: FontWeight.bold)),
             ),
           ],
         ),
@@ -436,20 +437,20 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
         context: context,
         builder: (c) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Are you sure you want to proceed?'),
-          content: Text('Save changes to "${labelC.text.trim()}" ($selectedArea)?'),
+          title: Text(tr('Are you sure you want to proceed?')),
+          content: Text(tr('Save changes to "{0}" ({1})?', [labelC.text.trim(), selectedArea])),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(c, false),
-              child: const Text('Cancel'),
+              child: Text(tr('Cancel')),
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0284C7),
+                backgroundColor: Color(0xFF0284C7),
                 foregroundColor: Colors.white,
               ),
               onPressed: () => Navigator.pop(c, true),
-              child: const Text('Confirm', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: Text(tr('Confirm'), style: TextStyle(fontWeight: FontWeight.bold)),
             ),
           ],
         ),
@@ -469,16 +470,16 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
               _savedAddressesStream = _buildAddressesStream();
             });
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
+              SnackBar(
                 backgroundColor: Color(0xFF10B981),
-                content: Text('Location updated successfully.'),
+                content: Text(tr('Location updated successfully.')),
               ),
             );
           }
         } catch (e) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Failed to update location: $e')),
+              SnackBar(content: Text(tr('Failed to update location: {0}', [e]))),
             );
           }
         }
@@ -491,7 +492,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
   Widget build(BuildContext context) {
     return WaterRippleScaffold(
       appBar: AppBar(
-        title: Text(widget.isPicker ? 'Select delivery location' : 'Delivery locations'),
+        title: Text(widget.isPicker ? tr('Select delivery location') : tr('Delivery locations')),
       ),
       body: Column(
         children: [
@@ -521,7 +522,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                             point: _pickedPoint!,
                             width: 40,
                             height: 40,
-                            child: const Icon(
+                            child: Icon(
                               Icons.location_pin,
                               color: Colors.red,
                               size: 36,
@@ -537,21 +538,21 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                   child: FloatingActionButton.small(
                     heroTag: 'current-location',
                     onPressed: _useCurrentLocation,
-                    child: const Icon(Icons.my_location),
+                    child: Icon(Icons.my_location),
                   ),
                 ),
               ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
             child: DropdownButtonFormField<String>(
               key: ValueKey(_selectedArea ?? ''),
               initialValue: _selectedArea,
               isExpanded: true,
               decoration: InputDecoration(
-                labelText: 'Area / Barangay',
-                border: const OutlineInputBorder(),
+                labelText: tr('Area / Barangay'),
+                border: OutlineInputBorder(),
                 isDense: true,
                 helperText: _areaHint,
                 helperMaxLines: 2,
@@ -563,36 +564,36 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.all(12.0),
+            padding: EdgeInsets.all(12.0),
             child: Row(
               children: [
                 Expanded(
                   child: TextField(
                     controller: _labelController,
                     maxLength: 40,
-                    decoration: const InputDecoration(
-                      labelText: "Label (e.g. Home, Lola's house)",
+                    decoration: InputDecoration(
+                      labelText: tr('Label (e.g. Home, Lola\'s house)'),
                       border: OutlineInputBorder(),
                       isDense: true,
                       counterText: '',
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                SizedBox(width: 8),
                 ElevatedButton(
                   onPressed: _isSaving ? null : _saveLocation,
                   child: _isSaving
-                      ? const SizedBox(
+                      ? SizedBox(
                     width: 16,
                     height: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                      : const Text('Save'),
+                      : Text(tr('Save')),
                 ),
               ],
             ),
           ),
-          const Divider(height: 1),
+          Divider(height: 1),
           Expanded(
             child: StreamBuilder<List>(
               stream: _savedAddressesStream,
@@ -601,16 +602,16 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                     .where((a) => !_deletedIds.contains(a['id']))
                     .toList();
                 if (addresses.isEmpty) {
-                  return const Center(child: Text('No saved locations yet.'));
+                  return Center(child: Text(tr('No saved locations yet.')));
                 }
                 return ListView.builder(
                   itemCount: addresses.length,
                   itemBuilder: (context, index) {
                     final addr = addresses[index];
                     return ListTile(
-                      leading: const Icon(Icons.location_on_outlined),
-                      title: Text(addr['label'] ?? 'Unnamed'),
-                      subtitle: Text(addr['area'] ?? 'No area set'),
+                      leading: Icon(Icons.location_on_outlined),
+                      title: Text(addr['label'] ?? tr('Unnamed')),
+                      subtitle: Text(addr['area'] ?? tr('No area set')),
                       onTap: () {
                         if (widget.isPicker) {
                           Navigator.pop(context, addr);
@@ -631,14 +632,14 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           IconButton(
-                            icon: const Icon(
+                            icon: Icon(
                               Icons.edit_outlined,
                               color: Color(0xFF0284C7),
                             ),
                             onPressed: () => _confirmEditLocation(addr),
                           ),
                           IconButton(
-                            icon: const Icon(
+                            icon: Icon(
                               Icons.delete_outline,
                               color: Colors.red,
                             ),

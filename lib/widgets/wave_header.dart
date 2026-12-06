@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/translations.dart';
 import '../theme/app_colors.dart';
 
 /// Wave path shared by the header and the app bar shape.
@@ -117,15 +118,15 @@ class StatusChip extends StatelessWidget {
   static (String, Color, Color) styleFor(String? status) {
     switch ((status ?? '').toLowerCase()) {
       case 'pending':
-        return ('Pending', AppColors.statusPending, AppColors.statusPendingBg);
+        return (tr('Pending'), AppColors.statusPending, AppColors.statusPendingBg);
       case 'assigned':
-        return ('Assigned', AppColors.statusAssigned, AppColors.statusAssignedBg);
+        return (tr('Assigned'), AppColors.statusAssigned, AppColors.statusAssignedBg);
       case 'in_transit':
-        return ('In transit', AppColors.statusInTransit, AppColors.statusInTransitBg);
+        return (tr('In transit'), AppColors.statusInTransit, AppColors.statusInTransitBg);
       case 'delivered':
-        return ('Delivered', AppColors.statusDelivered, AppColors.statusDeliveredBg);
+        return (tr('Delivered'), AppColors.statusDelivered, AppColors.statusDeliveredBg);
       case 'cancelled':
-        return ('Cancelled', AppColors.statusCredit, AppColors.statusCreditBg);
+        return (tr('Cancelled'), AppColors.statusCredit, AppColors.statusCreditBg);
       default:
         return (status ?? '-', AppColors.slateMuted, AppColors.panelGray);
     }
@@ -149,12 +150,12 @@ class SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Text(
-    text.toUpperCase(),
-    style: const TextStyle(
-      fontSize: 12,
-      fontWeight: FontWeight.w700,
-      color: AppColors.labelBlue,
-      letterSpacing: 0.7,
-    ),
-  );
+        text.toUpperCase(),
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: AppColors.labelBlue,
+          letterSpacing: 0.7,
+        ),
+      );
 }

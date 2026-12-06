@@ -113,8 +113,8 @@ class _RoleRouterState extends State<RoleRouter> {
           case 'admin':
             return Theme(data: AppTheme.adminTheme, child: const AdminHomeScreen());
           default:
-          // Unknown role value in the DB - don't silently default
-          // to customer, that could expose the wrong screen tree.
+            // Unknown role value in the DB - don't silently default
+            // to customer, that could expose the wrong screen tree.
             return const Scaffold(
               body: Center(child: Text('Unrecognized account role.')),
             );

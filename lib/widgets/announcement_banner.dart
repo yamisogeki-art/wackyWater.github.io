@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/translations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'announcement_style.dart';
@@ -37,15 +38,15 @@ class _AnnouncementBannerState extends State<AnnouncementBanner> {
           final exp = DateTime.tryParse('${a['expires_at'] ?? ''}');
           return exp == null || exp.isAfter(now);
         }).take(3).toList();
-        if (live.isEmpty) return const SizedBox.shrink();
+        if (live.isEmpty) return SizedBox.shrink();
 
         return Column(
           children: [
             for (final a in live)
               Container(
                 width: double.infinity,
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+                margin: EdgeInsets.only(bottom: 10),
+                padding: EdgeInsets.fromLTRB(14, 12, 6, 12),
                 decoration: BoxDecoration(
                   color: announcementStyle('${a['kind']}').color.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(14),
@@ -55,7 +56,7 @@ class _AnnouncementBannerState extends State<AnnouncementBanner> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(announcementStyle('${a['kind']}').icon, color: announcementStyle('${a['kind']}').color),
-                    const SizedBox(width: 10),
+                    SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -64,15 +65,15 @@ class _AnnouncementBannerState extends State<AnnouncementBanner> {
                               style: TextStyle(
                                   fontWeight: FontWeight.w800,
                                   color: announcementStyle('${a['kind']}').color)),
-                          const SizedBox(height: 2),
-                          Text('${a['message']}', style: const TextStyle(fontSize: 13, height: 1.35)),
+                          SizedBox(height: 2),
+                          Text('${a['message']}', style: TextStyle(fontSize: 13, height: 1.35)),
                         ],
                       ),
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      tooltip: 'Dismiss',
-                      icon: const Icon(Icons.close, size: 18),
+                      tooltip: tr('Dismiss'),
+                      icon: Icon(Icons.close, size: 18),
                       onPressed: () => setState(() => _dismissed.add(a['id'])),
                     ),
                   ],

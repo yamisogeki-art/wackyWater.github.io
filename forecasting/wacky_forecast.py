@@ -2,9 +2,9 @@
 """
 Wacky Water demand forecasting and delivery scheduling.
 
-Models
-  PRIMARY : LSTM       (daily total  +  per-barangay global LSTM)
-  BACKUP  : LightGBM   (and XGBoost for the daily total, kept as a comparison)
+Models (daily total, all saved to `forecasts` and compared in `model_metrics`)
+  LSTM (primary), LightGBM, XGBoost, ARIMA (seasonal, 7-day cycle), Linear Regression,
+  plus a 7-day-average baseline (metrics only). Per-barangay: global LSTM + LightGBM.
 
 Data
   daily_sales(sale_date, area, gallons, channel)   <- history: every gallon sold
@@ -373,6 +373,57 @@ def run_tree_model(factory, series, observed, test_dates, future_start, horizon,
         return final.predict(X_fn(row))[0]
 
     live = recursive_forecast(predict_row, series, future_start, horizon)
+    return back, live
+
+
+# --------------------------------------------------------------------------
+# Linear Regression and ARIMA (benchmarks), same contract as run_tree_model
+# --------------------------------------------------------------------------
+class LinearModel:
+    """Ordinary least squares (tiny ridge for stability) on yesterday, last week,
+    7- and 28-day averages and the weekday (one-hot)."""
+
+    def __init__(self, ridge: float = 1e-3):
+        self.ridge, self.coef = ridge, None
+
+    def fit(self, X, y):
+        X = np.c_[np.ones(len(X)), np.asarray(X, float)]
+        A = X.T @ X + self.ridge * np.eye(X.shape[1])
+        self.coef = np.linalg.solve(A, X.T @ np.asarray(y, float))
+        return self
+
+    def predict(self, X):
+        return np.c_[np.ones(len(X)), np.asarray(X, float)] @ self.coef
+
+
+def linear_X(df: pd.DataFrame) -> np.ndarray:
+    num = df[["lag_1", "lag_7", "roll_mean_7", "roll_mean_28"]].to_numpy(float)
+    dow = np.eye(7)[df["dow"].astype(int).to_numpy()][:, 1:]   # Monday = reference day
+    return np.c_[num, dow]
+
+
+def run_linear_model(series, observed, test_dates, future_start, horizon):
+    return run_tree_model(LinearModel, series, observed, test_dates, future_start, horizon, X_fn=linear_X)
+
+
+def run_arima_model(series, observed, test_dates, future_start, horizon):
+    """Seasonal ARIMA(1,0,1)(1,0,1)7 with a constant. Uses only past gallon totals.
+    Backtest = one-day-ahead forecasts with parameters fitted on the training part."""
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    y = series.astype(float).asfreq("D")
+    cfg = dict(order=(1, 0, 1), seasonal_order=(1, 0, 1, 7), trend="c",
+               enforce_stationarity=False, enforce_invertibility=False)
+    train = y[y.index < test_dates[0]]
+    res = SARIMAX(train, **cfg).fit(disp=False, maxiter=300)
+    one_step = res.apply(y).get_prediction(start=test_dates[0], end=test_dates[-1], dynamic=False)
+    back = pd.Series(np.maximum(one_step.predicted_mean.to_numpy(), 0.0), index=test_dates)
+
+    full = SARIMAX(y, **cfg).fit(disp=False, maxiter=300)
+    steps = (future_start - y.index[-1]).days + horizon - 1
+    fc = full.forecast(steps=steps)
+    live = {d: float(max(0.0, fc.loc[d])) for d in
+            [future_start + pd.Timedelta(days=k) for k in range(horizon)] if d in fc.index}
     return back, live
 
 
@@ -821,7 +872,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", help="read a CSV (log_date,gallons,area[,channel]) instead of Supabase")
     ap.add_argument("--test-days", type=int, default=60)
-    ap.add_argument("--primary", choices=["lstm", "lightgbm"], default="lstm")
+    ap.add_argument("--primary", choices=["lstm", "lightgbm", "xgboost", "arima", "linear"], default="lstm")
     ap.add_argument("--dry-run", action="store_true", help="write CSVs instead of posting to Supabase")
     ap.add_argument("--out", default="forecast_output")
     ap.add_argument("--schedule-date", help="YYYY-MM-DD to schedule from daily_area_demand")
@@ -867,7 +918,7 @@ def main():
 
     last = series.index[-1]
     future_start = last + pd.Timedelta(days=1)
-    horizon = max(7, (today - last).days + 7)
+    horizon = max(TOTAL_H, (today - last).days + TOTAL_H)   # 30 days per model (weekly / monthly totals in the app)
     init_exog(series.index[0], last + pd.Timedelta(days=max(TOTAL_H, A_HORIZON, horizon) + 30),
               use_weather=not args.no_weather)
     n_gap = int((~observed).sum())
@@ -881,11 +932,13 @@ def main():
     print(f"{len(daily)} logged days, {series.index[0].date()} -> {last.date()}, "
           f"backtest {test_dates[0].date()} -> {test_dates[-1].date()}, horizon {horizon}d")
 
-    # ---------------- daily total: LSTM (primary) + LightGBM / XGBoost ----------------
+    # ---------------- daily total: 5 models ----------------
     runners = {
         "lstm": lambda: run_lstm_model(series, observed, test_dates, future_start, horizon),
         "lightgbm": lambda: run_tree_model(make_lightgbm, series, observed, test_dates, future_start, horizon),
         "xgboost": lambda: run_tree_model(make_xgboost, series, observed, test_dates, future_start, horizon),
+        "arima": lambda: run_arima_model(series, observed, test_dates, future_start, horizon),
+        "linear": lambda: run_linear_model(series, observed, test_dates, future_start, horizon),
     }
     now_iso = datetime.now(timezone.utc).isoformat()
     forecast_rows: list[dict] = []
@@ -907,13 +960,23 @@ def main():
             forecast_rows.append({"forecast_date": str(d.date()), "predicted_gallons": round(float(v), 2),
                                   "model_version": name, "is_primary": False, "created_at": now_iso})
 
+    # Baseline: average of the previous 7 days. Every model should beat it (saved for the app/thesis).
+    base = series.shift(1).rolling(7, min_periods=1).mean().loc[test_dates]
+    bmask = observed.loc[test_dates]
+    bm = metrics(series.loc[test_dates][bmask], base[bmask])
+    print(f"{'baseline':9s} MAE {bm['mae']:7.2f}  RMSE {bm['rmse']:7.2f}  MAPE {bm['mape']:5.1f}%  "
+          f"WAPE {bm['wape']:5.1f}%  (n={bm['n']})  <- average of previous 7 days")
+    metric_rows.append({"run_at": now_iso, "model_version": "baseline", "scope": "daily_total",
+                        "mae": round(bm["mae"], 3), "rmse": round(bm["rmse"], 3), "mape": round(bm["mape"], 3),
+                        "wape": round(bm["wape"], 3), "n": bm["n"]})
+
     # The app shows the row marked is_primary. Use --primary when it ran, else the first model that did.
     ran = {r["model_version"] for r in forecast_rows}
     daily_primary = args.primary if args.primary in ran else next((n for n in runners if n in ran), None)
     for r in forecast_rows:
         r["is_primary"] = r["model_version"] == daily_primary
     if daily_primary:
-        print(f"daily-total primary model: {daily_primary}")
+        print(f"model used for the Dashboard and Delivery Schedule: {daily_primary} (the Forecast screen shows all 5)")
 
     # ---------------- per-horizon accuracy + weekly / monthly totals ----------------
     summary_rows: list[dict] = []

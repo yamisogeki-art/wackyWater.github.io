@@ -4,6 +4,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:final1/constants/pricing.dart';
+import 'package:final1/services/language_service.dart';
+import 'package:final1/services/translations.dart';
 import 'package:final1/constants/service_areas.dart';
 import 'package:final1/services/delivery_fee_service.dart';
 import 'package:final1/utils/format.dart';
@@ -100,6 +102,29 @@ void main() {
       expect(formatTime12(d), '12:05 AM');
       expect(formatTime12(DateTime(2026, 1, 1, 13, 30)), '1:30 PM');
       expect(isoDate(d), '2026-12-06');
+    });
+  });
+
+  group('Translation', () {
+    tearDown(() => LanguageService.currentLanguage.value = AppLanguage.english);
+
+    test('English is the default and fills placeholders', () {
+      expect(tr('Order water'), 'Order water');
+      expect(tr('Order #{0} has been received.', [12]), 'Order #12 has been received.');
+    });
+
+    test('Tagalog and Bisaya', () {
+      LanguageService.currentLanguage.value = AppLanguage.tagalog;
+      expect(tr('Order water'), 'Mag-order ng tubig');
+      expect(tr('Order #{0} has been received.', [12]), 'Natanggap na ang Order #12.');
+      expect(formatLongDate(DateTime(2026, 12, 6)), 'Disyembre 6, 2026');
+      LanguageService.currentLanguage.value = AppLanguage.bisaya;
+      expect(tr('Good morning'), 'Maayong buntag');
+    });
+
+    test('unknown text falls back to English', () {
+      LanguageService.currentLanguage.value = AppLanguage.bisaya;
+      expect(tr('Some new text'), 'Some new text');
     });
   });
 }

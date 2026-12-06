@@ -21,7 +21,7 @@ class _AdminDriverMapScreenState extends State<AdminDriverMapScreen> {
   late final Stream<List<Map<String, dynamic>>> _driverLocationsStream;
   late final Stream<List<Map<String, dynamic>>> _inTransitStream;
 
-  static const LatLng _defaultCenter = LatLng(7.5995716, 122.4237811); // Zamboanga Sibugay area (Tungawan, RT Lim, Ipil)
+  static const LatLng _defaultCenter = LatLng(7.5995716, 122.4237811); // Wacky Water station, Tungawan
 
   List<Map<String, dynamic>> _drivers = [];
   final Map<dynamic, Map<String, dynamic>> _addressCache = {};

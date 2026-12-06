@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../services/translations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../constants/pricing.dart';
 import '../../services/delivery_fee_service.dart';
@@ -53,7 +54,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
     setState(() {
       _selectedAddressId = addr['id'];
       _selectedArea = addr['area'] as String?;
-      _addressLabel = '${addr['label'] ?? fallbackLabel} (${addr['area'] ?? 'No area set'})';
+      _addressLabel = '${addr['label'] ?? fallbackLabel} (${addr['area'] ?? tr('No area set')})';
     });
   }
 
@@ -78,10 +79,10 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
   Future<void> _selectAddress() async {
     final result = await Navigator.push<dynamic>(
       context,
-      MaterialPageRoute(builder: (_) => const SavedLocationsScreen(isPicker: true)),
+      MaterialPageRoute(builder: (_) => SavedLocationsScreen(isPicker: true)),
     );
     if (result is Map && mounted) {
-      _applyAddress(Map<String, dynamic>.from(result), fallbackLabel: 'Unnamed');
+      _applyAddress(Map<String, dynamic>.from(result), fallbackLabel: tr('Unnamed'));
     }
   }
 
@@ -90,7 +91,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
     if (next < 1) return;
     if (next > _maxGallons) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Maximum of $_maxGallons gallons per order.')),
+        SnackBar(content: Text(tr('Maximum of {0} gallons per order.', [_maxGallons]))),
       );
       return;
     }
@@ -102,7 +103,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
 
     if (_selectedAddressId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select a delivery location first.')),
+        SnackBar(content: Text(tr('Please select a delivery location first.'))),
       );
       return;
     }
@@ -112,15 +113,15 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
       showDialog(
         context: context,
         builder: (c) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
               Icon(Icons.warning_amber_rounded, color: Colors.red, size: 28),
               SizedBox(width: 8),
-              Expanded(child: Text('Outside delivery area', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18))),
+              Expanded(child: Text(tr('Outside delivery area'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18))),
             ],
           ),
-          content: Text(feeInfo.coverageError ?? 'Selected address is outside our delivery area.'),
-          actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+          content: Text(feeInfo.coverageError ?? tr('Selected address is outside our delivery area.')),
+          actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text('OK'))],
         ),
       );
       return;
@@ -129,29 +130,29 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Confirm Your Order', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(tr('Confirm Your Order'), style: TextStyle(fontWeight: FontWeight.bold)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Are you sure you want to place this order?',
+            Text(tr('Are you sure you want to place this order?'),
                 style: TextStyle(color: Color(0xFF334155), fontSize: 13.5)),
-            const SizedBox(height: 14),
-            _summaryRow('Gallons:', '$_gallons ${_gallons == 1 ? 'gallon' : 'gallons'}'),
-            _summaryRow('Water Type:', 'Purified Water'),
-            _summaryRow('Order Type:', _orderType == 'exchange' ? 'Exchange Container' : 'Refill Container'),
-            _summaryRow('Subtotal ($_gallons × ₱${_pricePerGallon.toStringAsFixed(0)}):', '₱${_subtotal.toStringAsFixed(2)}'),
-            _summaryRow('Delivery Fee ($_gallons × ₱${feeInfo.feePerGallon.toStringAsFixed(0)}):',
+            SizedBox(height: 14),
+            _summaryRow(tr('Gallons:'), '${_gallons} ${_gallons == 1 ? tr('gallon') : tr('gallons')}'),
+            _summaryRow(tr('Water Type:'), tr('Purified Water')),
+            _summaryRow(tr('Order Type:'), _orderType == 'exchange' ? tr('Exchange Container') : tr('Refill Container')),
+            _summaryRow(tr('Subtotal ({0} × ₱{1}):', [_gallons, _pricePerGallon.toStringAsFixed(0)]), '₱${_subtotal.toStringAsFixed(2)}'),
+            _summaryRow(tr('Delivery Fee ({0} × ₱{1}):', [_gallons, feeInfo.feePerGallon.toStringAsFixed(0)]),
                 '₱${_deliveryFee.toStringAsFixed(2)}'),
-            const Divider(height: 16),
-            _summaryRow('Total Price:', '₱${_totalPrice.toStringAsFixed(2)}', isTotal: true),
+            Divider(height: 16),
+            _summaryRow(tr('Total Price:'), '₱${_totalPrice.toStringAsFixed(2)}', isTotal: true),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel', style: TextStyle(color: Colors.black54))),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Cancel'), style: TextStyle(color: Colors.black54))),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Yes, Place Order', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(tr('Yes, Place Order'), style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -162,7 +163,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
 
   Widget _summaryRow(String label, String value, {bool isTotal = false}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: EdgeInsets.symmetric(vertical: 3),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
@@ -171,7 +172,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
               label,
               style: TextStyle(
                 fontSize: isTotal ? 14.5 : 13,
-                color: isTotal ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                color: isTotal ? Color(0xFF0F172A) : Color(0xFF64748B),
                 fontWeight: isTotal ? FontWeight.bold : FontWeight.normal,
               ),
             ),
@@ -181,7 +182,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
             style: TextStyle(
               fontSize: isTotal ? 15 : 13,
               fontWeight: FontWeight.bold,
-              color: isTotal ? const Color(0xFF0284C7) : const Color(0xFF0F172A),
+              color: isTotal ? Color(0xFF0284C7) : Color(0xFF0F172A),
             ),
           ),
         ],
@@ -224,7 +225,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
         setState(() => _gallons = 1);
       }
     } catch (e) {
-      if (mounted) InputErrorHandler.showErrorSnackBar(context, 'Could not place the order: ${friendlyError(e)}');
+      if (mounted) InputErrorHandler.showErrorSnackBar(context, tr('Could not place the order: {0}', [friendlyError(e)]));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -235,7 +236,7 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
             color: selected ? AppColors.primary : AppColors.panelGray,
             borderRadius: BorderRadius.circular(10),
@@ -253,14 +254,14 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
   Widget _roundButton(IconData icon, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
-      customBorder: const CircleBorder(),
+      customBorder: CircleBorder(),
       child: Container(
         width: 38,
         height: 38,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: Colors.white,
-          border: Border.all(color: const Color(0xFFCFE0FB), width: 1.5),
+          border: Border.all(color: Color(0xFFCFE0FB), width: 1.5),
         ),
         child: Icon(icon, color: AppColors.primary, size: 20),
       ),
@@ -275,12 +276,12 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
 
     return WaterRippleScaffold(
       appBar: AppBar(
-        title: const Text('Order Water'),
+        title: Text(tr('Order Water')),
         actions: [
           IconButton(
-            tooltip: 'Order history',
-            icon: const Icon(Icons.history),
-            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrderHistoryScreen())),
+            tooltip: tr('Order history'),
+            icon: Icon(Icons.history),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrderHistoryScreen())),
           ),
         ],
       ),
@@ -289,69 +290,69 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
           children: [
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
+                padding: EdgeInsets.fromLTRB(24, 20, 24, 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const AnnouncementBanner(),
+                    AnnouncementBanner(),
                     if (blocked) ...[
                       Container(
-                        padding: const EdgeInsets.all(12),
+                        padding: EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFEF2F2),
+                          color: Color(0xFFFEF2F2),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: Colors.red.shade300),
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.warning_amber_rounded, color: Colors.red, size: 24),
-                            const SizedBox(width: 10),
+                            Icon(Icons.warning_amber_rounded, color: Colors.red, size: 24),
+                            SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                feeInfo.coverageError ?? 'Selected location is outside our delivery area.',
-                                style: const TextStyle(fontSize: 12, color: Color(0xFF991B1B), fontWeight: FontWeight.bold),
+                                feeInfo.coverageError ?? tr('Selected location is outside our delivery area.'),
+                                style: TextStyle(fontSize: 12, color: Color(0xFF991B1B), fontWeight: FontWeight.bold),
                               ),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      SizedBox(height: 16),
                     ],
-                    const Text('Exchange or Refill', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                    const SizedBox(height: 8),
+                    Text(tr('Exchange or Refill'), style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                    SizedBox(height: 8),
                     Row(
                       children: [
                         _typeChip(
                           selected: _orderType == 'exchange',
-                          label: 'Exchange container',
+                          label: tr('Exchange container'),
                           onTap: () => setState(() => _orderType = 'exchange'),
                         ),
-                        const SizedBox(width: 8),
+                        SizedBox(width: 8),
                         _typeChip(
                           selected: _orderType == 'refill',
-                          label: 'Refill my container',
+                          label: tr('Refill my container'),
                           onTap: () => setState(() => _orderType = 'refill'),
                         ),
                       ],
                     ),
                     if (_orderType == 'exchange') ...[
-                      const SizedBox(height: 8),
+                      SizedBox(height: 8),
                       Container(
-                        padding: const EdgeInsets.all(10),
+                        padding: EdgeInsets.all(10),
                         decoration: BoxDecoration(color: Colors.amber.shade50, borderRadius: BorderRadius.circular(8)),
                         child: Text(
-                          'No hole, or the hole must be covered, when exchanging your gallon container.',
+                          tr('No hole, or the hole must be covered, when exchanging your gallon container.'),
                           style: TextStyle(fontSize: 11, color: Colors.amber.shade900),
                         ),
                       ),
                     ],
-                    const SizedBox(height: 24),
-                    const Text('Order Details', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 14),
-                    const Text('Gallons', style: TextStyle(color: AppColors.textMuted)),
-                    const SizedBox(height: 8),
+                    SizedBox(height: 24),
+                    Text(tr('Order Details'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 14),
+                    Text(tr('Gallons'), style: TextStyle(color: AppColors.textMuted)),
+                    SizedBox(height: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       decoration: BoxDecoration(
                         border: Border.all(color: AppColors.border),
                         borderRadius: BorderRadius.circular(14),
@@ -360,20 +361,20 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           _roundButton(Icons.remove, () => _changeGallons(-1)),
-                          Text('$_gallons', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                          Text('$_gallons', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
                           _roundButton(Icons.add, () => _changeGallons(1)),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    SizedBox(height: 18),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Subtotal', style: TextStyle(fontSize: 15, color: AppColors.textMuted)),
-                        Text('₱${_subtotal.toStringAsFixed(2)}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                        Text(tr('Subtotal'), style: TextStyle(fontSize: 15, color: AppColors.textMuted)),
+                        Text('₱${_subtotal.toStringAsFixed(2)}', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    SizedBox(height: 8),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -381,11 +382,11 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Delivery Fee', style: TextStyle(fontSize: 15, color: AppColors.textMuted)),
+                              Text(tr('Delivery Fee'), style: TextStyle(fontSize: 15, color: AppColors.textMuted)),
                               Text(
                                 noAddress
-                                    ? 'Choose a delivery location'
-                                    : '${feeInfo.label} • $_gallons × ₱${feeInfo.feePerGallon.toStringAsFixed(2)}/gal',
+                                    ? tr('Choose a delivery location')
+                                    : tr('{0} • {1} × ₱{2}/gal', [feeInfo.label, _gallons, feeInfo.feePerGallon.toStringAsFixed(2)]),
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: blocked ? Colors.red : AppColors.textMuted,
@@ -396,28 +397,28 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                             ],
                           ),
                         ),
-                        Text('₱${_deliveryFee.toStringAsFixed(2)}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                        Text('₱${_deliveryFee.toStringAsFixed(2)}', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    SizedBox(height: 12),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                      padding: EdgeInsets.symmetric(horizontal: 18, vertical: 16),
                       decoration: BoxDecoration(color: AppColors.successBg, borderRadius: BorderRadius.circular(12)),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('Total Price',
+                          Text(tr('Total Price'),
                               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppColors.successText)),
                           Text('₱${_totalPrice.toStringAsFixed(2)}',
-                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppColors.successText)),
+                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppColors.successText)),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 18),
-                    const Divider(),
-                    const SizedBox(height: 12),
-                    const Text('Delivery Address', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                    const SizedBox(height: 4),
+                    SizedBox(height: 18),
+                    Divider(),
+                    SizedBox(height: 12),
+                    Text(tr('Delivery Address'), style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+                    SizedBox(height: 4),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -429,8 +430,8 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
                         ),
                         TextButton(
                           onPressed: _selectAddress,
-                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: Size.zero),
-                          child: const Text('CHANGE', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                          style: TextButton.styleFrom(padding: EdgeInsets.symmetric(horizontal: 8), minimumSize: Size.zero),
+                          child: Text('CHANGE', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                         ),
                       ],
                     ),
@@ -439,9 +440,9 @@ class _OrderWaterScreenState extends State<OrderWaterScreen> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+              padding: EdgeInsets.fromLTRB(24, 8, 24, 20),
               child: WateryButton(
-                label: blocked ? 'OUTSIDE DELIVERY AREA' : (_isLoading ? 'PLACING ORDER...' : 'PLACE ORDER'),
+                label: blocked ? tr('OUTSIDE DELIVERY AREA') : (_isLoading ? tr('PLACING ORDER...') : tr('PLACE ORDER')),
                 icon: Icons.water_drop,
                 onPressed: (blocked || _isLoading) ? null : _confirmAndPlaceOrder,
               ),

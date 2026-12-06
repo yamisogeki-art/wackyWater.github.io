@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/format.dart';
+import '../payments/barangay_filter.dart';
+import '../payments/date_range_filter_bar.dart';
 
 class DriverHistoryTab extends StatefulWidget {
   const DriverHistoryTab({super.key});
@@ -12,6 +14,8 @@ class DriverHistoryTab extends StatefulWidget {
 
 class _DriverHistoryTabState extends State<DriverHistoryTab> {
   late final Stream<List> _ordersStream;
+  DateTimeRange? _range; // null = all dates
+  String? _brgy; // barangay key, null = all
   late final Stream<List> _transactionsStream;
 
   final Set<String> _collapsedMonths = {};
@@ -125,8 +129,13 @@ class _DriverHistoryTabState extends State<DriverHistoryTab> {
           }
 
           unified.sort((a, b) => (b['dateTime'] as DateTime).compareTo(a['dateTime'] as DateTime));
+          final hadAny = unified.isNotEmpty;
+          final allAreas = unified.map((i) => i['location'] as String?).toList();
+          unified.retainWhere((i) =>
+              DateRangeFilterBar.contains(_range, i['dateTime'] as DateTime) &&
+              matchesBarangay(_brgy, i['location'] as String?));
 
-          if (unified.isEmpty) {
+          if (!hadAny) {
           return const Center(
           child: Text(
           'No completed deliveries yet.',
@@ -146,7 +155,16 @@ class _DriverHistoryTabState extends State<DriverHistoryTab> {
 
           final monthKeys = grouped.keys.toList()..sort((a, b) => b.compareTo(a));
 
-          return ListView.builder(
+          return Column(children: [
+  Padding(
+    padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+    child: Column(children: [
+      DateRangeFilterBar(range: _range, onChanged: (r) => setState(() => _range = r)),
+      const SizedBox(height: 8),
+      BarangayFilter(areas: allAreas, value: _brgy, onChanged: (v) => setState(() => _brgy = v)),
+    ]),
+  ),
+  Expanded(child: unified.isEmpty ? const Center(child: Text('No deliveries match these filters.')) : ListView.builder(
           padding: const EdgeInsets.all(16),
           itemCount: monthKeys.length,
           itemBuilder: (context, mIndex) {
@@ -272,7 +290,8 @@ class _DriverHistoryTabState extends State<DriverHistoryTab> {
           ),
           );
           },
-          );
+          )),
+]);
         },
         );
       },

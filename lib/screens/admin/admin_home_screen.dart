@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../services/admin_notification_service.dart';
 import 'admin_dashboard_tab.dart';
 import 'admin_drawer.dart';
 import 'admin_driver_map_screen.dart';
 import 'daily_transactions_screen.dart';
 import 'delivery_requests_screen.dart';
 import 'delivery_schedule_screen.dart';
-import 'forecast_screen.dart';
+import 'model_forecast_screen.dart';
 
 /// Admin area. There is no bottom bar: every page is opened from the slide-out
 /// menu (AdminDrawer), which each page shows through its own top-left menu button.
@@ -27,7 +28,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     () => const DeliveryRequestsScreen(),
     () => const DeliveryScheduleScreen(),
     () => const DailyTransactionsScreen(),
-    () => const ForecastScreen(),
+    () => const ModelForecastScreen(),
   ];
   final Map<int, Widget> _built = {};
 
@@ -35,6 +36,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   void initState() {
     super.initState();
     AdminNav.tab.value = AdminNav.dashboard; // always start on the dashboard
+    AdminNotificationService.instance.start(); // new orders, records, reports
   }
 
   @override

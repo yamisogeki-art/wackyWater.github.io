@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../services/translations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/app_colors.dart';
 import 'order_history_screen.dart';
@@ -18,7 +19,7 @@ class OrderSuccessScreen extends StatefulWidget {
   final double deliveryFeePerGallon;
   final double? deliveryFee;
 
-  const OrderSuccessScreen({
+  OrderSuccessScreen({
     super.key,
     required this.gallons,
     required this.waterType,
@@ -98,19 +99,19 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
 
     return Scaffold(
       backgroundColor: Colors.white,
-      appBar: AppBar(title: const Text('Order Water')),
+      appBar: AppBar(title: Text(tr('Order Water'))),
       body: SafeArea(
         child: Column(
           children: [
-            if (_loading) const LinearProgressIndicator(minHeight: 2),
+            if (_loading) LinearProgressIndicator(minHeight: 2),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+                padding: EdgeInsets.fromLTRB(24, 24, 24, 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Container(
-                      padding: const EdgeInsets.all(18),
+                      padding: EdgeInsets.all(18),
                       decoration: BoxDecoration(
                         color: AppColors.successBg,
                         borderRadius: BorderRadius.circular(16),
@@ -120,29 +121,29 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
                           Container(
                             width: 42,
                             height: 42,
-                            decoration: const BoxDecoration(
+                            decoration: BoxDecoration(
                               color: AppColors.successGreen,
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(Icons.check, color: Colors.white, size: 26),
+                            child: Icon(Icons.check, color: Colors.white, size: 26),
                           ),
-                          const SizedBox(width: 14),
+                          SizedBox(width: 14),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Order Placed Successfully!',
+                                Text(
+                                  tr('Order Placed Successfully!'),
                                   style: TextStyle(
                                     fontSize: 17,
                                     fontWeight: FontWeight.bold,
                                     color: AppColors.successText,
                                   ),
                                 ),
-                                const SizedBox(height: 2),
+                                SizedBox(height: 2),
                                 Text(
-                                  'Order #${widget.orderId} has been received.',
-                                  style: const TextStyle(
+                                  tr('Order #{0} has been received.', [widget.orderId]),
+                                  style: TextStyle(
                                     fontSize: 13,
                                     color: Color(0xFF3F7A55),
                                   ),
@@ -153,33 +154,33 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 28),
-                    const Text(
-                      'Order Summary',
+                    SizedBox(height: 28),
+                    Text(
+                      tr('Order Summary'),
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                     ),
-                    const SizedBox(height: 8),
-                    _row('Gallons', '$gallons ${gallons == 1 ? 'gallon' : 'gallons'}'),
-                    _row('Water Type', _waterType == 'mineral' ? 'Mineral' : 'Purified'),
-                    _row('Price per Gallon', '₱${_pricePerGallon.toStringAsFixed(2)}'),
-                    if (area != null && area.isNotEmpty) _row('Area', area),
-                    if (fee > 0) _row('Delivery Fee', '₱${fee.toStringAsFixed(2)}'),
-                    _row('Total Price', '₱${_total.toStringAsFixed(2)}'),
+                    SizedBox(height: 8),
+                    _row(tr('Gallons'), '${gallons} ${gallons == 1 ? tr('gallon') : tr('gallons')}'),
+                    _row(tr('Water Type'), _waterType == 'mineral' ? tr('Mineral') : tr('Purified')),
+                    _row(tr('Price per Gallon'), '₱${_pricePerGallon.toStringAsFixed(2)}'),
+                    if (area != null && area.isNotEmpty) _row(tr('Area'), area),
+                    if (fee > 0) _row(tr('Delivery Fee'), '₱${fee.toStringAsFixed(2)}'),
+                    _row(tr('Total Price'), '₱${_total.toStringAsFixed(2)}'),
                     _row(
-                      'Estimated Delivery',
-                      'To be scheduled',
-                      note: "(based on your area's route)",
+                      tr('Estimated Delivery'),
+                      tr('To be scheduled'),
+                      note: tr('(based on your area\'s route)'),
                       isLast: true,
                     ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Your final price is confirmed when the order is delivered.',
+                    SizedBox(height: 12),
+                    Text(
+                      tr('Your final price is confirmed when the order is delivered.'),
                       style: TextStyle(fontSize: 12, color: AppColors.textMuted),
                     ),
                     if (_fetchFailed) ...[
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Showing the details from your device. Open your order history to see the saved order.',
+                      SizedBox(height: 8),
+                      Text(
+                        tr('Showing the details from your device. Open your order history to see the saved order.'),
                         style: TextStyle(fontSize: 12, color: AppColors.textMuted),
                       ),
                     ],
@@ -188,7 +189,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+              padding: EdgeInsets.fromLTRB(24, 8, 24, 20),
               child: SizedBox(
                 height: 52,
                 width: double.infinity,
@@ -200,11 +201,11 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
                   ),
                   onPressed: () => Navigator.pushReplacement(
                     context,
-                    MaterialPageRoute(builder: (_) => const OrderHistoryScreen()),
+                    MaterialPageRoute(builder: (_) => OrderHistoryScreen()),
                   ),
                   // Back from history returns to the home screen.
-                  child: const Text(
-                    'VIEW ORDER HISTORY',
+                  child: Text(
+                    tr('VIEW ORDER HISTORY'),
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -218,16 +219,16 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
 
   Widget _row(String label, String value, {String? note, bool isLast = false}) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 14),
+      padding: EdgeInsets.symmetric(vertical: 14),
       decoration: BoxDecoration(
-        border: isLast ? null : const Border(bottom: BorderSide(color: AppColors.border)),
+        border: isLast ? null : Border(bottom: BorderSide(color: AppColors.border)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(fontSize: 15, color: AppColors.textMuted)),
-          const SizedBox(width: 16),
+          Text(label, style: TextStyle(fontSize: 15, color: AppColors.textMuted)),
+          SizedBox(width: 16),
           Flexible(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -235,13 +236,13 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
                 Text(
                   value,
                   textAlign: TextAlign.right,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
                 if (note != null)
                   Text(
                     note,
                     textAlign: TextAlign.right,
-                    style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                    style: TextStyle(fontSize: 11, color: AppColors.textMuted),
                   ),
               ],
             ),
