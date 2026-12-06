@@ -6,16 +6,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/delivery_fee_service.dart';
 import '../../services/forecast_service.dart';
-import '../../widgets/confirm_logout.dart';
+import '../../widgets/logout_confirm.dart';
 import 'admin_announcements_screen.dart';
 import 'admin_drawer.dart';
 
-/// How many gallons one delivery trip carries. Used only for the "Estimated Trips" figure.
-/// Change it to match your truck.
-const double kTripCapacityGallons = 100;
-
-/// Extra water to prepare on top of the forecast ("Recommended Production").
-const double kProductionBuffer = 0.05;
+import '../../constants/ops_config.dart';
+import '../../utils/validators.dart';
 
 const Color _navy = Color(0xFF03223F);
 const Color _blue = Color(0xFF1C5FD6);
@@ -103,13 +99,7 @@ class _DashboardData {
     return sofar + avg * (daysInMonth - lastDay);
   }
 
-  String get modelName {
-    final v = (forecast.modelVersion ?? '').toLowerCase();
-    if (v.contains('lstm')) return 'LSTM';
-    if (v.contains('lightgbm')) return 'LightGBM';
-    if (v.contains('xgb')) return 'XGBoost';
-    return forecast.modelVersion ?? 'Model';
-  }
+  String get modelName => ForecastService.displayName(forecast.modelVersion);
 
   double get openGallons =>
       openOrders.fold<double>(0, (s, o) => s + ((o['gallons_requested'] as num?)?.toDouble() ?? 0));
@@ -128,14 +118,12 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   final _service = ForecastService();
   final _db = Supabase.instance.client;
   late Future<_DashboardData> _future;
-  bool _autoTried = false;
   bool _refreshing = false;
 
   @override
   void initState() {
     super.initState();
     _future = _load();
-    _future.then(_maybeAutoForecast, onError: (_) {});
   }
 
   Future<_DashboardData> _load() async {
@@ -152,9 +140,9 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
     var drivers = 0;
     var online = 0;
     try {
-      final d = await _db.from('profiles').select('id').eq('role', 'driver');
+      final d = await _db.from('profiles').select('id').eq('role', 'driver').eq('is_active', true);
       drivers = (d as List).length;
-      final cutoff = DateTime.now().toUtc().subtract(const Duration(minutes: 5));
+      final cutoff = DateTime.now().toUtc().subtract(kDriverOnlineWindow);
       final locs = await _db.from('driver_locations').select('driver_id, updated_at');
       online = List.from(locs).where((r) {
         final t = DateTime.tryParse('${r['updated_at']}');
@@ -165,25 +153,17 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
     return _DashboardData(f, open, drivers, online);
   }
 
-  /// Once per visit: if tomorrow has no forecast yet, ask the server to make one.
-  Future<void> _maybeAutoForecast(_DashboardData d) async {
-    if (_autoTried) return;
-    _autoTried = true;
-    if (d.predicted.containsKey(d.tomorrow)) return;
-    await _runForecast(silent: true);
-  }
-
   Future<void> _runForecast({bool silent = false}) async {
     if (mounted) setState(() => _refreshing = true);
     try {
-      await _service.triggerServerForecast(historyDays: 45);
+      await _service.triggerServerForecast();
       if (!silent && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Forecast updated.')),
         );
       }
     } catch (e) {
-      final note = e.toString().replaceFirst('Exception: ', '').split('\n').first;
+      final note = friendlyError(e);
       if (!silent && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(note)));
       }
@@ -207,6 +187,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
     final current = await DeliveryFeeService.fetchRates(refresh: true);
     if (!mounted) return;
 
+    final priceC = TextEditingController(text: current.pricePerGallon.toStringAsFixed(2));
     final baseC = TextEditingController(text: current.baseTier.toStringAsFixed(2));
     final rtLimC = TextEditingController(text: current.rtLimTier.toStringAsFixed(2));
     final ipilC = TextEditingController(text: current.ipilTier.toStringAsFixed(2));
@@ -217,16 +198,31 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
       builder: (dialogCtx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('Delivery Fee per Gallon', style: TextStyle(fontWeight: FontWeight.bold)),
+          title: const Text('Prices', style: TextStyle(fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
+                  controller: priceC,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Water price per gallon (₱)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Delivery fee per gallon, by town', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                ),
+                const SizedBox(height: 8),
+                TextField(
                   controller: baseC,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                    labelText: 'Standard / Base Tier (₱)',
+                    labelText: 'Tungawan (₱)',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -236,7 +232,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
                   controller: rtLimC,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                    labelText: 'RT Lim Tier (₱)',
+                    labelText: 'R.T. Lim (₱)',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -246,7 +242,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
                   controller: ipilC,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                    labelText: 'Ipil Tier (₱)',
+                    labelText: 'Ipil (₱)',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -265,10 +261,11 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
             ),
             FilledButton(
               onPressed: () {
+                final pr = double.tryParse(priceC.text.trim());
                 final b = double.tryParse(baseC.text.trim());
                 final r = double.tryParse(rtLimC.text.trim());
                 final i = double.tryParse(ipilC.text.trim());
-                if (b == null || r == null || i == null || b < 0 || r < 0 || i < 0) {
+                if (pr == null || pr <= 0 || b == null || r == null || i == null || b < 0 || r < 0 || i < 0) {
                   setDialogState(() => error = 'Enter valid non-negative amounts.');
                   return;
                 }
@@ -281,9 +278,11 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
       ),
     );
 
+    final priceVal = double.tryParse(priceC.text.trim());
     final baseVal = double.tryParse(baseC.text.trim());
     final rtLimVal = double.tryParse(rtLimC.text.trim());
     final ipilVal = double.tryParse(ipilC.text.trim());
+    priceC.dispose();
     baseC.dispose();
     rtLimC.dispose();
     ipilC.dispose();
@@ -294,27 +293,24 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
           base: baseVal,
           rtLim: rtLimVal,
           ipil: ipilVal,
+          pricePerGallon: priceVal,
         );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Delivery fees updated.')),
+            const SnackBar(content: Text('Prices updated. New orders use them right away.')),
           );
         }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Could not save fees: $e')),
+            SnackBar(content: Text('Could not save prices: ${friendlyError(e)}')),
           );
         }
       }
     }
   }
 
-  Future<void> _logout() async {
-    if (await confirmLogout(context)) {
-      await Supabase.instance.client.auth.signOut();
-    }
-  }
+  Future<void> _logout() => logoutWithConfirmation(context);
 
   // ---------------------------------------------------------------- build
 
@@ -354,7 +350,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'refresh', child: Text('Refresh forecast')),
-              PopupMenuItem(value: 'fee', child: Text('Delivery fee per gallon')),
+              PopupMenuItem(value: 'fee', child: Text('Prices and delivery fees')),
               PopupMenuItem(value: 'logout', child: Text('Log out')),
             ],
             child: const Padding(
@@ -380,7 +376,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
               return const Center(child: CircularProgressIndicator());
             }
             if (snap.hasError) {
-              final errorMsg = '${snap.error}'.replaceFirst('Exception: ', '');
+              final errorMsg = friendlyError(snap.error);
               return ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(24),
@@ -450,7 +446,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
               iconBg: const Color(0xFFE3EBFA),
               iconColor: _blue,
               footer: d.accuracy != null
-                  ? _Pill('Accuracy: ${d.accuracy!.round()}%', _green, const Color(0xFFE8F6EC))
+                  ? _Pill('100 − MAPE: ${d.accuracy!.round()}%', _green, const Color(0xFFE8F6EC))
                   : const Text('No forecast saved for today', style: TextStyle(fontSize: 11.5, color: _muted)),
             ),
           ),
@@ -714,8 +710,10 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
             const SizedBox(height: 4),
             Text(
               mape == null
-                  ? 'Each day\'s forecast is saved and compared with actual sales the next day.'
-                  : 'Based on ${d.pairs.length} day${d.pairs.length == 1 ? '' : 's'} where a saved forecast could be compared with actual sales.',
+                  ? 'Each day\'s forecast is saved and compared with actual sales once the day has passed.'
+                  : 'Based on ${d.pairs.length} day${d.pairs.length == 1 ? '' : 's'} with both a saved forecast and recorded sales. '
+                      'Each date keeps the latest forecast made for it, so this is roughly next-day accuracy. '
+                      'The full model evaluation is in the model_metrics table.',
               style: TextStyle(fontSize: 12, color: gradeColor),
             ),
           ]),

@@ -1,15 +1,48 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 enum AppLanguage { english, tagalog, bisaya }
+
 enum AppFontSize { small, medium, large }
 
-/// Dynamic language translation and preferences service for customer app.
+/// Language and text-size preferences, saved on the phone.
+/// Call [init] once in main() before runApp.
 class LanguageService {
   LanguageService._();
 
+  static const _langKey = 'pref_language';
+  static const _fontKey = 'pref_font_size';
+
   static final ValueNotifier<AppLanguage> currentLanguage = ValueNotifier<AppLanguage>(AppLanguage.english);
   static final ValueNotifier<AppFontSize> currentFontSize = ValueNotifier<AppFontSize>(AppFontSize.medium);
-  static final ValueNotifier<bool> pushNotificationsEnabled = ValueNotifier<bool>(true);
+
+  static Future<void> init() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lang = prefs.getString(_langKey);
+      final font = prefs.getString(_fontKey);
+      currentLanguage.value =
+          AppLanguage.values.firstWhere((l) => l.name == lang, orElse: () => AppLanguage.english);
+      currentFontSize.value =
+          AppFontSize.values.firstWhere((f) => f.name == font, orElse: () => AppFontSize.medium);
+      currentLanguage.addListener(() => prefs.setString(_langKey, currentLanguage.value.name));
+      currentFontSize.addListener(() => prefs.setString(_fontKey, currentFontSize.value.name));
+    } catch (e) {
+      debugPrint('Could not load preferences: $e');
+    }
+  }
+
+  /// Text scale used by main.dart for the whole app.
+  static double get textScale {
+    switch (currentFontSize.value) {
+      case AppFontSize.small:
+        return 0.9;
+      case AppFontSize.large:
+        return 1.2;
+      case AppFontSize.medium:
+        return 1.0;
+    }
+  }
 
   static final Map<AppLanguage, Map<String, String>> _dictionary = {
     AppLanguage.english: {

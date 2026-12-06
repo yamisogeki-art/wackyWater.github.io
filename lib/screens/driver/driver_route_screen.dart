@@ -10,7 +10,7 @@ import '../../theme/app_colors.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/stop_badge.dart';
 import 'delivery_details_screen.dart';
-import 'driver_enroute_screen.dart';
+import 'driver_navigation_screen.dart';
 
 class DriverRouteScreen extends StatefulWidget {
   final DriverStopsController controller;
@@ -22,7 +22,7 @@ class DriverRouteScreen extends StatefulWidget {
 }
 
 class _DriverRouteScreenState extends State<DriverRouteScreen> {
-  static const LatLng _defaultCenter = LatLng(7.6800, 122.4800);
+  static const LatLng _defaultCenter = LatLng(7.5995716, 122.4237811);
 
   final MapController _map = MapController();
   bool _mapReady = false;
@@ -37,9 +37,8 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
 
   DriverStopsController get _c => widget.controller;
 
-  List<DeliveryStop> get _activeStops => _c.stops
-      .where((s) => s.status.toLowerCase() != 'canceled' && s.status.toLowerCase() != 'cancelled')
-      .toList();
+  // The controller already keeps only assigned / in-transit stops.
+  List<DeliveryStop> get _activeStops => _c.stops;
 
   @override
   void initState() {
@@ -145,7 +144,7 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
           .from('delivery_requests')
           .select('id, status, delivered_at, customer_addresses(label, latitude, longitude)')
           .eq('driver_id', me)
-          .inFilter('status', ['delivered', 'Completed', 'completed'])
+          .eq('status', OrderStatus.delivered)
           .gte('delivered_at', _startOfToday().toUtc().toIso8601String())
           .order('delivered_at', ascending: false);
 
@@ -186,7 +185,6 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
   }
 
   Future<void> _confirmDelivered(DeliveryStop stop) async {
-    if (stop.status.toLowerCase() == 'assigned') await _c.markInTransit(stop.id);
     if (!mounted) return;
     await Navigator.push(
       context,
@@ -204,12 +202,18 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
       );
       return;
     }
-    if (stop.status.toLowerCase() == 'assigned') await _c.markInTransit(stop.id);
+    if (stop.status == OrderStatus.assigned) {
+      final err = await _c.markInTransit(stop.id);
+      if (err != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not update status: $err')));
+      }
+    }
     if (!mounted) return;
-    Navigator.push(
+    await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => DriverEnRouteScreen(stop: stop, controller: _c)),
+      MaterialPageRoute(builder: (_) => DriverNavigationScreen(stop: stop, controller: _c)),
     );
+    _loadDelivered();
   }
 
   List<Marker> _markers() {

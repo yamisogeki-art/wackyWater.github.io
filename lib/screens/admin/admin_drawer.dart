@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../widgets/confirm_logout.dart';
+import '../../widgets/logout_confirm.dart';
 import 'admin_announcements_screen.dart';
 import 'admin_drivers_screen.dart';
 import 'admin_emergency_reports_screen.dart';
+import '../payments/admin_payments_screen.dart';
+import '../payments/customers_screen.dart';
+import '../payments/damaged_gallons_screen.dart';
+import '../payments/transactions_ledger_screen.dart';
+import '../payments/walk_in_screen.dart';
 
 const Color _navy = Color(0xFF03223F);
 const Color _blue = Color(0xFF1C5FD6);
@@ -107,6 +111,18 @@ class AdminDrawer extends StatelessWidget {
                     padding: EdgeInsets.symmetric(vertical: 8, horizontal: 16),
                     child: Divider(color: Color(0xFF12385C)),
                   ),
+                  item(Icons.payments_outlined, 'Payments & Remittances',
+                      () => _push(context, const AdminPaymentsScreen())),
+                  item(Icons.receipt_outlined, 'Transactions Ledger',
+                      () => _push(context, const TransactionsLedgerScreen())),
+                  item(Icons.storefront_outlined, 'Walk-in Sales', () => _push(context, const WalkInScreen())),
+                  item(Icons.report_problem_outlined, 'Damaged Gallons',
+                      () => _push(context, const DamagedGallonsScreen())),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+                    child: Divider(color: Color(0xFF12385C)),
+                  ),
+                  item(Icons.people_outline, 'Customers', () => _push(context, const CustomersScreen())),
                   item(Icons.badge_outlined, 'Drivers', () => _push(context, const AdminDriversScreen())),
                   item(Icons.warning_amber_rounded, 'Emergency Reports',
                       () => _push(context, const AdminEmergencyReportsScreen())),
@@ -115,12 +131,8 @@ class AdminDrawer extends StatelessWidget {
                 ],
               ),
             ),
-            item(Icons.logout, 'Log out', () async {
-              Navigator.pop(context);
-              if (await confirmLogout(context)) {
-                await Supabase.instance.client.auth.signOut();
-              }
-            }),
+            // The dialog opens over the menu; signing out closes everything.
+            item(Icons.logout, 'Log out', () => logoutWithConfirmation(context)),
             const SizedBox(height: 12),
           ],
         ),

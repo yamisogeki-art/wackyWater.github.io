@@ -20,7 +20,7 @@ class PredictionResultScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: Colors.white,
-      appBar: AppBar(title: const Text('Prediction Result')),
+      appBar: AppBar(title: const Text('Next Order Estimate')),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(28, 24, 28, 20),
@@ -49,7 +49,7 @@ class PredictionResultScreen extends StatelessWidget {
         const SizedBox(height: 12),
         const Text(
           "We need your usual order frequency and gallons per order "
-          "to predict when you'll need your next delivery.",
+          "to estimate when you'll need your next delivery.",
           textAlign: TextAlign.center,
           style: TextStyle(color: AppColors.textMuted),
         ),
@@ -85,7 +85,7 @@ class PredictionResultScreen extends StatelessWidget {
         ),
         const SizedBox(height: 26),
         const Text(
-          'Your next order is predicted on',
+          'You will probably need water again on',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 16, color: AppColors.textMuted),
         ),
@@ -116,7 +116,7 @@ class PredictionResultScreen extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(color: AppColors.panelGray, borderRadius: BorderRadius.circular(12)),
           child: const Text(
-            'This prediction is based on your past order history and usage pattern.',
+            'Estimated from your last delivery and the order frequency you saved in Household Information. Update it there if your habits change.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: AppColors.textMuted, height: 1.4),
           ),

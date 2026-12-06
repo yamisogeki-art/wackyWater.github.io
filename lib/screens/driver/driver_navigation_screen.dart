@@ -308,7 +308,7 @@ class _DriverNavigationScreenState extends State<DriverNavigationScreen> {
                     color: AppColors.primary,
                     shape: BoxShape.circle,
                     border: Border.all(color: Colors.white, width: 3),
-                    boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.3), blurRadius: 6)],
+                    boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 6)],
                   ),
                   child: const Icon(Icons.navigation, color: Colors.white, size: 22),
                 ),
@@ -326,7 +326,7 @@ class _DriverNavigationScreenState extends State<DriverNavigationScreen> {
       padding: EdgeInsets.fromLTRB(20, 14, 20, 14 + MediaQuery.of(context).padding.bottom),
       decoration: BoxDecoration(
         color: Colors.white,
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.12), blurRadius: 12, offset: const Offset(0, -2))],
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 12, offset: const Offset(0, -2))],
       ),
       child: Row(
         children: [
@@ -362,7 +362,7 @@ class _DriverNavigationScreenState extends State<DriverNavigationScreen> {
             ),
           const SizedBox(width: 8),
           FilledButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.maybePop(context),
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFFFEE2E2),
               foregroundColor: const Color(0xFFDC2626),

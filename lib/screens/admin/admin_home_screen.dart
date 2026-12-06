@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'admin_dashboard_tab.dart' hide DeliveryScheduleScreen;
+import 'admin_dashboard_tab.dart';
 import 'admin_drawer.dart';
 import 'admin_driver_map_screen.dart';
 import 'daily_transactions_screen.dart';
@@ -19,15 +19,17 @@ class AdminHomeScreen extends StatefulWidget {
 }
 
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
-  // Created once so each page keeps its state while you move between them.
-  final List<Widget> _pages = [
-    const AdminDashboardTab(),
-    const AdminDriverMapScreen(),
-    const DeliveryRequestsScreen(),
-    const DeliveryScheduleScreen(),
-    const DailyTransactionsScreen(),
-    const ForecastScreen(),
+  // Each page is built the first time it is opened (not all at login), then
+  // kept alive so it keeps its state while you move between pages.
+  static final List<Widget Function()> _builders = [
+    () => const AdminDashboardTab(),
+    () => const AdminDriverMapScreen(),
+    () => const DeliveryRequestsScreen(),
+    () => const DeliveryScheduleScreen(),
+    () => const DailyTransactionsScreen(),
+    () => const ForecastScreen(),
   ];
+  final Map<int, Widget> _built = {};
 
   @override
   void initState() {
@@ -45,14 +47,22 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
         if (AdminNav.tab.value != AdminNav.dashboard) {
           AdminNav.tab.value = AdminNav.dashboard;
         } else {
-          SystemNavigator.pop(); // leave the app
+          SystemNavigator.pop();
         }
       },
       child: ValueListenableBuilder<int>(
         valueListenable: AdminNav.tab,
-        builder: (context, index, _) => Scaffold(
-          body: IndexedStack(index: index, children: _pages),
-        ),
+        builder: (context, index, _) {
+          _built.putIfAbsent(index, () => _builders[index]());
+          return Scaffold(
+            body: IndexedStack(
+              index: index,
+              children: [
+                for (var i = 0; i < _builders.length; i++) _built[i] ?? const SizedBox.shrink(),
+              ],
+            ),
+          );
+        },
       ),
     );
   }

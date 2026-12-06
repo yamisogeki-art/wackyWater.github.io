@@ -1,9 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -20,7 +21,7 @@ class SavedLocationsScreen extends StatefulWidget {
 }
 
 class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
-  static const LatLng _defaultCenter = LatLng(7.6800, 122.4800);
+  static const LatLng _defaultCenter = LatLng(7.5995716, 122.4237811);
 
   final _mapController = MapController();
   final _labelController = TextEditingController();
@@ -30,6 +31,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
   LatLng? _pickedPoint;
   bool _isSaving = false;
   int _detectToken = 0;
+  Timer? _detectDebounce;
   String? _areaHint;
 
   late Stream<List> _savedAddressesStream;
@@ -51,13 +53,18 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
     super.initState();
     _savedAddressesStream = _buildAddressesStream();
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _useCurrentLocation();
-    });
+    // When picking an address for an order the customer just chooses a saved
+    // one, so do not ask for GPS or look anything up.
+    if (!widget.isPicker) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _useCurrentLocation();
+      });
+    }
   }
 
   @override
   void dispose() {
+    _detectDebounce?.cancel();
     _labelController.dispose();
     super.dispose();
   }
@@ -108,7 +115,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       if (mounted) {
         setState(() => _pickedPoint = point);
         _mapController.move(point, 16);
-        _detectArea(point);
+        _scheduleDetect(point);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             backgroundColor: Color(0xFF10B981),
@@ -135,37 +142,51 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 
-  String? _matchArea(List<String> candidates) {
+  /// Matches OpenStreetMap names to a serviceable `<Barangay>, <Town>`.
+  /// The town must match too, so "Poblacion" in Tungawan is never taken for
+  /// "Poblacion, Ipil".
+  String? _matchArea(List<String> candidates, String? town) {
+    final townKey = town == null ? null : _norm(town);
+    bool townOk(String area) {
+      if (townKey == null || townKey.isEmpty) return true;
+      final areaTown = _norm(area.split(',').last);
+      return areaTown.contains(townKey) || townKey.contains(areaTown) ||
+          (areaTown == 'r t lim' && townKey.contains('lim'));
+    }
+
+    final areas = serviceableAreas.where(townOk).toList();
     for (final c in candidates) {
       final nc = _norm(c);
       if (nc.isEmpty) continue;
-      for (final area in serviceableAreas) {
-        if (_norm(area.toString()) == nc) return area.toString();
+      for (final area in areas) {
+        if (_norm(area.split(',').first) == nc) return area;
       }
     }
     for (final c in candidates) {
       final nc = _norm(c);
       if (nc.length < 4) continue;
-      for (final area in serviceableAreas) {
-        final na = _norm(area.toString());
-        if (na.length >= 4 && (na.contains(nc) || nc.contains(na))) {
-          return area.toString();
-        }
+      for (final area in areas) {
+        final na = _norm(area.split(',').first);
+        if (na.length >= 4 && (na.contains(nc) || nc.contains(na))) return area;
       }
     }
     return null;
   }
 
+  /// Waits until the customer stops tapping before asking OpenStreetMap
+  /// (its usage policy allows about one request per second).
+  void _scheduleDetect(LatLng point) {
+    _detectDebounce?.cancel();
+    setState(() => _areaHint = 'Detecting barangay...');
+    _detectDebounce = Timer(const Duration(milliseconds: 700), () => _detectArea(point));
+  }
+
   Future<void> _detectArea(LatLng point) async {
     final token = ++_detectToken;
-    setState(() => _areaHint = 'Detecting barangay...');
 
     String? matched;
     String? foundName;
     try {
-      final client = HttpClient()
-        ..userAgent = 'com.wackysmart.app'
-        ..connectionTimeout = const Duration(seconds: 8);
       final uri = Uri.https('nominatim.openstreetmap.org', '/reverse', {
         'format': 'jsonv2',
         'lat': point.latitude.toString(),
@@ -174,30 +195,21 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
         'addressdetails': '1',
         'accept-language': 'en',
       });
-      final request = await client.getUrl(uri);
-      final response = await request.close().timeout(const Duration(seconds: 10));
-      final body = await response.transform(utf8.decoder).join();
-      client.close();
+      final response = await http
+          .get(uri, headers: {'User-Agent': 'com.wackysmart.app (Wacky Water delivery)'})
+          .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
-        final data = jsonDecode(body) as Map<String, dynamic>;
-        final address =
-            (data['address'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
-        const keys = [
-          'suburb',
-          'village',
-          'neighbourhood',
-          'quarter',
-          'hamlet',
-          'city_district',
-          'residential',
-        ];
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final address = (data['address'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+        const keys = ['suburb', 'village', 'neighbourhood', 'quarter', 'hamlet', 'city_district', 'residential'];
         final candidates = <String>[
           for (final k in keys)
             if (address[k] is String) address[k] as String,
         ];
+        final town = (address['town'] ?? address['municipality'] ?? address['city'] ?? address['county']) as String?;
         foundName = candidates.isEmpty ? null : candidates.first;
-        matched = _matchArea(candidates);
+        matched = _matchArea(candidates, town);
       }
     } catch (e) {
       debugPrint('Barangay lookup failed: $e');
@@ -224,8 +236,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
       );
       return;
     }
-    final labelError =
-    InputValidators.alphanumeric(_labelController.text, fieldName: 'Location label');
+    final labelError = InputValidators.label(_labelController.text, fieldName: 'Location label');
     if (labelError != null) {
       InputErrorHandler.showErrorSnackBar(context, labelError);
       return;
@@ -262,7 +273,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save: $e')),
+          SnackBar(content: Text('Failed to save: ${friendlyError(e)}')),
         );
       }
     } finally {
@@ -313,7 +324,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
             const SnackBar(
               backgroundColor: Colors.red,
               content: Text(
-                'Delete blocked or location no longer exists. Check RLS delete policy.',
+                'This location could not be deleted. It may already be removed.',
               ),
             ),
           );
@@ -351,9 +362,11 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
 
   Future<void> _confirmEditLocation(Map<String, dynamic> addr) async {
     final labelC = TextEditingController(text: addr['label'] ?? '');
-    String selectedArea = addr['area'] ?? serviceableAreas.first;
-    if (!serviceableAreas.contains(selectedArea)) {
-      selectedArea = serviceableAreas.first;
+    // An area that is not in the list (old spelling) stays unselected so it
+    // is never silently changed to the first barangay.
+    String? selectedArea = addr['area'] as String?;
+    if (selectedArea != null && !serviceableAreas.contains(selectedArea)) {
+      selectedArea = null;
     }
 
     final edited = await showDialog<bool>(
@@ -377,9 +390,10 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                 DropdownButtonFormField<String>(
                   initialValue: selectedArea,
                   isExpanded: true,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Barangay / Area',
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
+                    helperText: selectedArea == null ? 'Choose the barangay from the list' : null,
                   ),
                   items: serviceableAreas
                       .map((a) => DropdownMenuItem(value: a, child: Text(a)))
@@ -401,7 +415,15 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                 backgroundColor: const Color(0xFF0284C7),
                 foregroundColor: Colors.white,
               ),
-              onPressed: () => Navigator.pop(dialogContext, true),
+              onPressed: () {
+                if (selectedArea == null || InputValidators.label(labelC.text) != null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Enter a label and choose the barangay.')),
+                  );
+                  return;
+                }
+                Navigator.pop(dialogContext, true);
+              },
               child: const Text('Save Edits', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
           ],
@@ -484,7 +506,7 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                     initialZoom: 10.8,
                     onTap: (tapPosition, point) {
                       setState(() => _pickedPoint = point);
-                      _detectArea(point);
+                      _scheduleDetect(point);
                     },
                   ),
                   children: [
@@ -547,11 +569,12 @@ class _SavedLocationsScreenState extends State<SavedLocationsScreen> {
                 Expanded(
                   child: TextField(
                     controller: _labelController,
-                    inputFormatters: [InputFormatters.alphanumeric],
+                    maxLength: 40,
                     decoration: const InputDecoration(
-                      labelText: 'Label (e.g. Home, Store 1)',
+                      labelText: "Label (e.g. Home, Lola's house)",
                       border: OutlineInputBorder(),
                       isDense: true,
+                      counterText: '',
                     ),
                   ),
                 ),

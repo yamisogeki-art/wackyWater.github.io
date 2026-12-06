@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../../services/driver_delivery_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
@@ -10,8 +9,8 @@ class DeliveryCompletedScreen extends StatelessWidget {
   final double gallons;
   final String waterType;
   final DateTime completedAt;
-  final DeliveryStop? stop;
-  final DriverStopsController? controller;
+  final double totalAmount;
+  final bool paid;
 
   const DeliveryCompletedScreen({
     super.key,
@@ -20,8 +19,8 @@ class DeliveryCompletedScreen extends StatelessWidget {
     required this.gallons,
     this.waterType = 'purified',
     required this.completedAt,
-    this.stop,
-    this.controller,
+    required this.totalAmount,
+    this.paid = true,
   });
 
   String get _itemsLabel {
@@ -143,6 +142,18 @@ class DeliveryCompletedScreen extends StatelessWidget {
                               padding: EdgeInsets.symmetric(vertical: 14),
                               child: Divider(height: 1, color: Color(0xFFE2E8F0)),
                             ),
+                            Row(
+                              children: [
+                                Icon(paid ? Icons.payments : Icons.hourglass_bottom,
+                                    color: paid ? const Color(0xFF16A34A) : Colors.orange, size: 22),
+                                const SizedBox(width: 10),
+                                Text(
+                                  '${paid ? 'Paid' : 'Unpaid'}: ${money(totalAmount)}',
+                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF1E293B)),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                               decoration: BoxDecoration(
@@ -173,15 +184,8 @@ class DeliveryCompletedScreen extends StatelessWidget {
                         width: double.infinity,
                         height: 52,
                         child: ElevatedButton(
-                          onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                backgroundColor: Color(0xFF10B981),
-                                content: Text('Transaction confirmed in Delivery History & Ready to Submit batch.'),
-                              ),
-                            );
-                            Navigator.pop(context);
-                          },
+                          // The sale was already saved by the server; this just closes the screen.
+                          onPressed: () => Navigator.pop(context),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.primary,
                             foregroundColor: Colors.white,
@@ -189,7 +193,7 @@ class DeliveryCompletedScreen extends StatelessWidget {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           ),
                           child: const Text(
-                            'CONFIRM TRANSACTION',
+                            'DONE',
                             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 0.5),
                           ),
                         ),

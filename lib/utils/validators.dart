@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Reusable input validators with user-friendly error prompts.
 class InputValidators {
@@ -17,9 +18,24 @@ class InputValidators {
     if (req != null) return req;
 
     final trimmed = value!.trim();
-    final regex = RegExp(r'^[a-zA-Z\s]+$');
+    // Letters in any language (ñ, é ...), spaces, and . ' - for names like
+    // "Ma. Cristina Peña" or "Dela Cruz-Santos".
+    final regex = RegExp(r"^[\p{L}\s.'-]+$", unicode: true);
     if (!regex.hasMatch(trimmed)) {
-      return '$fieldName must contain letters only. Please try again.';
+      return '$fieldName can only contain letters, spaces and . \' -. Please try again.';
+    }
+    return null;
+  }
+
+  /// Short labels such as "Lola's house" or "Store #2".
+  static String? label(String? value, {String fieldName = 'This field', int max = 40}) {
+    final req = required(value, fieldName: fieldName);
+    if (req != null) return req;
+    final trimmed = value!.trim();
+    if (trimmed.length > max) return '$fieldName cannot exceed $max characters.';
+    final regex = RegExp(r"^[\p{L}\p{N}\s.,'#()/&-]+$", unicode: true);
+    if (!regex.hasMatch(trimmed)) {
+      return '$fieldName contains characters that are not allowed.';
     }
     return null;
   }
@@ -95,18 +111,22 @@ class InputValidators {
     return null;
   }
 
-  /// Validates phone numbers (10 to 13 digits, optional + prefix).
+  /// Philippine mobile number: 09XXXXXXXXX or +639XXXXXXXXX.
   static String? phone(String? value) {
     final req = required(value, fieldName: 'Phone number');
     if (req != null) return req;
 
-    final trimmed = value!.trim();
-    final regex = RegExp(r'^\+?[0-9]{10,13}$');
+    final trimmed = value!.trim().replaceAll(RegExp(r'[\s-]'), '');
+    final regex = RegExp(r'^(09\d{9}|\+639\d{9})$');
     if (!regex.hasMatch(trimmed)) {
-      return 'Please enter a valid phone number (10-13 digits). Please try again.';
+      return 'Enter a mobile number like 09171234567.';
     }
     return null;
   }
+
+  /// Same as [phone] but an empty value is allowed.
+  static String? optionalPhone(String? value) =>
+      (value == null || value.trim().isEmpty) ? null : phone(value);
 
   /// Validates minimum character length.
   static String? minLength(
@@ -173,7 +193,7 @@ class InputValidators {
 class InputFormatters {
   /// Denies non-letter characters (allows letters A-Z, a-z and spaces).
   static TextInputFormatter get lettersOnly =>
-      FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z\s]'));
+      FilteringTextInputFormatter.allow(RegExp(r"[\p{L}\s.'-]", unicode: true));
 
   /// Denies non-digit characters (allows digits 0-9).
   static TextInputFormatter get numbersOnly =>
@@ -279,6 +299,20 @@ class InputErrorHandler {
     if (str.contains('Invalid input')) {
       return 'Invalid input format. Please try again.';
     }
+    if (error is PostgrestException) {
+      if (error.code == '42501' || error.message.contains('row-level security')) {
+        return 'You are not allowed to do that.';
+      }
+      // Messages raised by our own SQL functions are written for users.
+      return error.message;
+    }
+    if (error is AuthException) return error.message;
+    if (str.contains('row-level security')) {
+      return 'You are not allowed to do that.';
+    }
     return str.replaceAll('Exception: ', '');
   }
 }
+
+/// Short form used by screens: a message that is safe to show to users.
+String friendlyError(Object? error) => InputErrorHandler.parseError(error);

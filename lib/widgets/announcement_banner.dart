@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../screens/admin/admin_announcements_screen.dart' show announcementStyle;
+import 'announcement_style.dart';
 
 /// Shows the admin's live announcements (delays, no delivery, emergencies)
 /// to customers. Hides itself when there is nothing to show.

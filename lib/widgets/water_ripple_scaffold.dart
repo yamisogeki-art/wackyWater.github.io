@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import '../theme/water_theme.dart';
+import '../theme/app_colors.dart';
 
 class _TouchRipple {
   final Offset center;
@@ -39,10 +39,19 @@ class _WaterRippleScaffoldState extends State<WaterRippleScaffold>
   @override
   void initState() {
     super.initState();
+    // The controller only runs while touch ripples are visible, so screens
+    // are not redrawn every frame when nobody is touching them (saves battery
+    // on low-end phones). The waves pause in place between touches.
     _ticker = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 6),
-    )..repeat();
+    )..addListener(_stopWhenIdle);
+  }
+
+  void _stopWhenIdle() {
+    final now = DateTime.now();
+    _ripples.removeWhere((r) => now.difference(r.createdAt) > _rippleLife);
+    if (_ripples.isEmpty && _ticker.isAnimating) _ticker.stop();
   }
 
   @override
@@ -55,6 +64,7 @@ class _WaterRippleScaffoldState extends State<WaterRippleScaffold>
     final now = DateTime.now();
     _ripples.removeWhere((r) => now.difference(r.createdAt) > _rippleLife);
     _ripples.add(_TouchRipple(localPos, now));
+    if (!_ticker.isAnimating) _ticker.repeat();
   }
 
   @override
@@ -102,7 +112,8 @@ class _WaterRippleScaffoldState extends State<WaterRippleScaffold>
             // 2. Animated wave curves and touch water ripples overlay
             Positioned.fill(
               child: IgnorePointer(
-                child: AnimatedBuilder(
+                child: RepaintBoundary(
+                  child: AnimatedBuilder(
                   animation: _ticker,
                   builder: (context, _) {
                     return CustomPaint(
@@ -113,6 +124,7 @@ class _WaterRippleScaffoldState extends State<WaterRippleScaffold>
                       ),
                     );
                   },
+                  ),
                 ),
               ),
             ),
@@ -190,7 +202,7 @@ class _WaterSurfacePainter extends CustomPainter {
 
         final radius = ringProgress * 125.0;
         final ringPaint = Paint()
-          ..color = WaterTheme.aquaBlue.withValues(alpha: opacity * (1 - ring * 0.25))
+          ..color = AppColors.aquaBlue.withValues(alpha: opacity * (1 - ring * 0.25))
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.2 - (ring * 0.4);
 
@@ -200,5 +212,6 @@ class _WaterSurfacePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _WaterSurfacePainter oldDelegate) => true;
+  bool shouldRepaint(covariant _WaterSurfacePainter oldDelegate) =>
+      oldDelegate.wavePhase != wavePhase || ripples.isNotEmpty || oldDelegate.ripples.isNotEmpty;
 }

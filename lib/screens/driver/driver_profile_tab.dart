@@ -3,7 +3,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/driver_location_service.dart';
 import '../../theme/app_colors.dart';
-import '../../widgets/confirm_logout.dart';
+import '../../utils/validators.dart';
+import '../../widgets/logout_confirm.dart';
 
 class DriverProfileTab extends StatefulWidget {
   const DriverProfileTab({super.key});
@@ -13,7 +14,7 @@ class DriverProfileTab extends StatefulWidget {
 }
 
 class _DriverProfileTabState extends State<DriverProfileTab> {
-  final _locationService = DriverLocationService();
+  final _locationService = DriverLocationService.instance;
   String? _fullName;
   String? _phone;
   String? _vehicle;
@@ -53,9 +54,9 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
       for (final item in requests as List) {
         final r = Map<String, dynamic>.from(item as Map);
         final st = (r['status'] as String? ?? '').toLowerCase();
-        if (st == 'completed' || st == 'delivered') {
+        if (st == 'delivered') {
           completed++;
-        } else if (st == 'canceled' || st == 'cancelled') {
+        } else if (st == 'cancelled') {
           canceled++;
         }
       }
@@ -120,6 +121,11 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
     phoneC.dispose();
 
     if (newPhone == null || !mounted) return;
+    final phoneErr = InputValidators.optionalPhone(newPhone);
+    if (phoneErr != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(phoneErr)));
+      return;
+    }
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -143,9 +149,7 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
     final user = Supabase.instance.client.auth.currentUser;
     if (user != null) {
       try {
-        await Supabase.instance.client
-            .from('profiles')
-            .update({'phone': newPhone.isEmpty ? null : newPhone}).eq('id', user.id);
+        await Supabase.instance.client.rpc('update_my_profile', params: {'p_phone': newPhone});
         await _loadProfile();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -155,7 +159,7 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to update phone: $e')),
+            SnackBar(content: Text('Failed to update phone: ${friendlyError(e)}')),
           );
         }
       }
@@ -186,7 +190,7 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
       final user = Supabase.instance.client.auth.currentUser;
       if (user != null) {
         try {
-          await Supabase.instance.client.from('profiles').update({'phone': null}).eq('id', user.id);
+          await Supabase.instance.client.rpc('update_my_profile', params: {'p_phone': ''});
           await _loadProfile();
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -196,7 +200,7 @@ class _DriverProfileTabState extends State<DriverProfileTab> {
         } catch (e) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Failed to remove phone: $e')),
+              SnackBar(content: Text('Failed to remove phone: ${friendlyError(e)}')),
             );
           }
         }

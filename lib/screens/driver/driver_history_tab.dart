@@ -89,58 +89,39 @@ class _DriverHistoryTabState extends State<DriverHistoryTab> {
             return const Center(child: CircularProgressIndicator());
           }
 
-          final rawOrders = (orderSnap.data ?? [])
-              .where((d) => d['status'] == 'delivered' || d['status'] == 'completed')
-              .toList();
+          final rawOrders = (orderSnap.data ?? []).where((d) => d['status'] == 'delivered').toList();
           final rawTx = txSnap.data ?? [];
 
           final List unified = [];
 
+          // Sales recorded by the server when a delivery was completed.
           for (final tx in rawTx) {
-          final dateRaw = tx['created_at'] ?? tx['transaction_date'];
-          final dt = (DateTime.tryParse(dateRaw?.toString() ?? '') ?? DateTime.now()).toLocal();
-          final gallons = (tx['gallons'] as num?)?.toDouble() ?? 0.0;
-          final price = (tx['price_per_gallon'] as num?)?.toDouble() ?? 25.0;
-          final fee = (tx['delivery_fee_per_gallon'] as num?)?.toDouble() ?? 5.0;
-          final total = (tx['total_amount'] as num?)?.toDouble() ??
-          (gallons > 0 ? (gallons * price) + 20.0 + (gallons * fee) : 0.0);
-          final customerName = (tx['customer_name'] as String?) ?? 'Customer';
-          final isWalkIn = tx['customer_id'] == null && (tx['source_type']?.toString() != 'assigned_delivery');
-          final location = (tx['location'] as String?) ?? (tx['area'] as String?) ?? 'Tungawan';
-
-          unified.add({
-          'dateTime': dt,
-          'customerName': customerName,
-          'quantity': gallons,
-          'totalPaid': total,
-          'location': location,
-          'customerType': isWalkIn ? 'Walk-in' : 'App Delivery',
-          });
+            final dateRaw = tx['created_at'] ?? tx['transaction_date'];
+            final dt = (DateTime.tryParse(dateRaw?.toString() ?? '') ?? DateTime.now()).toLocal();
+            unified.add({
+              'dateTime': dt,
+              'customerName': (tx['customer_name'] as String?) ?? 'Customer',
+              'quantity': (tx['gallons'] as num?)?.toDouble() ?? 0.0,
+              'totalPaid': (tx['total_amount'] as num?)?.toDouble(),
+              'location': (tx['area'] as String?) ?? (tx['location'] as String?) ?? '',
+              'customerType': tx['source_type'] == 'walk_in' ? 'Walk-in' : 'App Delivery',
+            });
           }
 
-          final recordedReqIds = rawTx
-              .map((t) => t['delivery_request_id'])
-              .where((id) => id != null)
-              .toSet();
-
+          // Delivered orders without a sale row (older data): show the order's own total.
+          final recordedReqIds = rawTx.map((t) => t['delivery_request_id']).where((id) => id != null).toSet();
           for (final ord in rawOrders) {
-          if (!recordedReqIds.contains(ord['id'])) {
-          final dateRaw = ord['delivered_at'] ?? ord['requested_at'];
-          final dt = (DateTime.tryParse(dateRaw?.toString() ?? '') ?? DateTime.now()).toLocal();
-          final gallons = (ord['gallons_requested'] as num?)?.toDouble() ?? 0.0;
-          final total = (ord['total_amount'] as num?)?.toDouble() ?? (gallons * 30.0);
-          final customerName = (ord['customer_name'] as String?) ?? 'Customer';
-          final location = (ord['area'] as String?) ?? (ord['location'] as String?) ?? 'Tungawan';
-
-          unified.add({
-          'dateTime': dt,
-          'customerName': customerName,
-          'quantity': gallons,
-          'totalPaid': total,
-          'location': location,
-          'customerType': 'App Delivery',
-          });
-          }
+            if (recordedReqIds.contains(ord['id'])) continue;
+            final dateRaw = ord['delivered_at'] ?? ord['requested_at'];
+            final dt = (DateTime.tryParse(dateRaw?.toString() ?? '') ?? DateTime.now()).toLocal();
+            unified.add({
+              'dateTime': dt,
+              'customerName': (ord['customer_name'] as String?) ?? 'Customer',
+              'quantity': (ord['gallons_requested'] as num?)?.toDouble() ?? 0.0,
+              'totalPaid': (ord['total_amount'] as num?)?.toDouble(),
+              'location': (ord['area'] as String?) ?? '',
+              'customerType': 'App Delivery',
+            });
           }
 
           unified.sort((a, b) => (b['dateTime'] as DateTime).compareTo(a['dateTime'] as DateTime));
@@ -240,7 +221,7 @@ class _DriverHistoryTabState extends State<DriverHistoryTab> {
           ...dayItems.map((item) {
           final dt = item['dateTime'] as DateTime;
           final qty = item['quantity'] as num;
-          final totalPaid = item['totalPaid'] as num;
+          final totalPaid = item['totalPaid'] as num?;
 
           return Container(
           margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
@@ -264,14 +245,14 @@ class _DriverHistoryTabState extends State<DriverHistoryTab> {
           ),
           ),
           Text(
-          _money(totalPaid),
+          totalPaid == null ? '—' : _money(totalPaid),
           style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15.5),
           ),
           ],
           ),
           const SizedBox(height: 4),
           Text(
-          '${_fmtNum(qty)} Gallons • ${item['customerType']} • ${item['location']}',
+          [ '${_fmtNum(qty)} Gallons', '${item['customerType']}', '${item['location']}' ].where((x) => x.isNotEmpty).join(' • '),
           style: const TextStyle(fontSize: 13, color: Color(0xFF334155)),
           ),
           const SizedBox(height: 4),

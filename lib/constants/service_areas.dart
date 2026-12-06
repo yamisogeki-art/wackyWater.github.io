@@ -6,7 +6,19 @@
 /// Ipil are limited to their town center plus the barangays along the
 /// Tungawan-Ipil highway corridor - remote/upland barangays too hard
 /// for an L300 truck to reach are intentionally excluded.
-library service_areas;
+///
+/// The same list is stored in the `service_areas` table (see
+/// supabase/01_wackysmart_update.sql); the server checks orders against it.
+/// Keep both in sync. Spellings are saved into orders, so do not rename an
+/// entry without also updating the rows that use it.
+library;
+
+const String kTungawan = 'Tungawan';
+const String kRtLim = 'R.T. Lim';
+const String kIpil = 'Ipil';
+
+/// Where the refilling station is (used as the default area for walk-in sales).
+const String kStationArea = 'Libertad (Poblacion), Tungawan';
 
 const List<String> tungawanBarangays = [
   'Baluran',
@@ -59,17 +71,30 @@ const List<String> ipilBarangays = [
   'Don Andres',
   'Bangkerohan',
   'Bacalan',
-  'Buluan(Bulu-an)',
+  'Bulu-an',
   'Caparan',
   'Makilas',
   'Lower Taway',
-  'labi',
+  'Labi',
 ];
 
-/// Flat, dropdown-ready list: "<Barangay>, <Municipality>" so areas with
+/// Flat, dropdown-ready list: `<Barangay>, <Municipality>` so areas with
 /// the same barangay name in different towns never collide.
 final List<String> serviceableAreas = [
-  for (final b in tungawanBarangays) '$b, Tungawan',
-  for (final b in rtLimBarangays) '$b, R.T. Lim',
-  for (final b in ipilBarangays) '$b, Ipil',
+  for (final b in tungawanBarangays) '$b, $kTungawan',
+  for (final b in rtLimBarangays) '$b, $kRtLim',
+  for (final b in ipilBarangays) '$b, $kIpil',
 ];
+
+/// "Bacalan, Ipil" -> "Ipil". Returns null when the text has no known town.
+String? municipalityOf(String? area) {
+  if (area == null) return null;
+  final parts = area.split(',');
+  final town = parts.last.trim().toLowerCase();
+  if (town == 'ipil') return kIpil;
+  if (town == 'r.t. lim' || town == 'rt lim' || town.startsWith('roseller')) return kRtLim;
+  if (town == 'tungawan') return kTungawan;
+  return null;
+}
+
+bool isServiceable(String? area) => area != null && serviceableAreas.contains(area.trim());

@@ -14,14 +14,16 @@ class OrderEstimate {
   }
 }
 
-/// Per-customer "next order" estimate.
+/// Per-customer "next order" estimate - a simple, transparent RULE, not a
+/// machine-learning model:
 ///
-/// next order date = last order date + the customer's usual order
-/// frequency (or today + frequency if they haven't ordered yet), and the
-/// suggested quantity is their usual gallons per order. This is a simple,
-/// transparent heuristic computed from the customer's own saved data -
-/// the LightGBM/XGBoost model in wackysmart_forecast/ predicts aggregate
-/// daily demand for the station, not per-customer dates.
+///   next order date = last delivered order + the customer's usual order
+///                     frequency (or today + frequency if none yet)
+///   suggested quantity = their usual gallons per order
+///
+/// The LSTM / LightGBM models in forecasting/ predict total daily demand for
+/// the station and per barangay, not per-customer dates. Describe this
+/// feature as a rule-based reorder reminder.
 ///
 /// Returns null if the customer hasn't saved household info yet (or the
 /// lookup fails).
@@ -36,28 +38,25 @@ class OrderEstimateService {
           .select('order_frequency_days, usual_gallons_per_order')
           .eq('customer_id', customerId)
           .maybeSingle();
-
       if (household == null) return null;
 
-      final frequencyDays = household['order_frequency_days'] as int;
-      final gallons = household['usual_gallons_per_order'] as int;
+      final frequencyDays = (household['order_frequency_days'] as num?)?.toInt() ?? 0;
+      final gallons = (household['usual_gallons_per_order'] as num?)?.toInt() ?? 0;
+      if (frequencyDays <= 0 || gallons <= 0) return null;
 
       final lastOrder = await Supabase.instance.client
           .from('delivery_requests')
-          .select('requested_at')
+          .select('delivered_at, requested_at')
           .eq('customer_id', customerId)
-          .order('requested_at', ascending: false)
+          .eq('status', 'delivered')
+          .order('delivered_at', ascending: false)
           .limit(1)
           .maybeSingle();
 
-      final baseDate = lastOrder != null
-          ? DateTime.parse(lastOrder['requested_at'] as String).toLocal()
-          : DateTime.now();
+      final raw = lastOrder?['delivered_at'] ?? lastOrder?['requested_at'];
+      final baseDate = raw != null ? (DateTime.tryParse('$raw')?.toLocal() ?? DateTime.now()) : DateTime.now();
 
-      return OrderEstimate(
-        nextOrderDate: baseDate.add(Duration(days: frequencyDays)),
-        gallons: gallons,
-      );
+      return OrderEstimate(nextOrderDate: baseDate.add(Duration(days: frequencyDays)), gallons: gallons);
     } catch (_) {
       return null;
     }

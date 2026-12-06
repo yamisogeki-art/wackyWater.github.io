@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../constants/service_areas.dart';
+import '../../services/driver_delivery_service.dart' show OrderStatus;
+import '../../utils/validators.dart';
 import 'admin_drawer.dart';
 
 /// Admin: assign open orders to drivers.
@@ -42,8 +45,10 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
 
   Future<void> _loadDrivers() async {
     try {
-      final rows = await _db.from('profiles').select('id, full_name, phone').eq('role', 'driver').order('full_name');
-      if (mounted) setState(() => _drivers = List<Map<String, dynamic>>.from(rows));
+      final rows = await _db.from('profiles').select('id, full_name, phone, is_active').eq('role', 'driver').order('full_name');
+      if (mounted) {
+        setState(() => _drivers = List<Map<String, dynamic>>.from(rows).where((d) => d['is_active'] != false).toList());
+      }
     } catch (e) {
       debugPrint('Error loading drivers: $e');
     }
@@ -98,15 +103,20 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
     return id.length > 8 ? id.substring(0, 8) : id;
   }
 
-  /// Groups sub-areas for Ipil and R.T. Lim into single combined barangay schedules.
+  /// Tungawan barangays are listed one by one; Ipil and R.T. Lim barangays
+  /// are combined per town (they are served on the same highway run).
+  /// The town is read from the `, <Town>` suffix of the saved area.
   String _areaOf(Map<String, dynamic> order) {
-    final rawArea = (_addresses[order['address_id']]?['area'] as String?)?.trim();
+    final rawArea = ((order['area'] as String?) ?? (_addresses[order['address_id']]?['area'] as String?))?.trim();
     if (rawArea == null || rawArea.isEmpty) return _unassigned;
-
-    final clean = rawArea.toLowerCase();
-    if (clean.contains('ipil')) return 'Barangay Ipil (Combined)';
-    if (clean.contains('r.t. lim') || clean.contains('rt lim') || clean.contains('lim')) return 'Barangay R.T. Lim (Combined)';
-    return rawArea;
+    switch (municipalityOf(rawArea)) {
+      case kIpil:
+        return 'Ipil (all barangays)';
+      case kRtLim:
+        return 'R.T. Lim (all barangays)';
+      default:
+        return rawArea;
+    }
   }
 
   int _gallons(Map<String, dynamic> o) => (o['gallons_requested'] as num?)?.toInt() ?? 0;
@@ -132,7 +142,7 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
         title: const Text('Assign deliveries?'),
         content: Text(
           'Assign ${targets.length} order${targets.length == 1 ? '' : 's'} ($gallons gal) in $label to ${_driverName(driverId)}?'
-          '${reassigned > 0 ? '\n\n$reassigned of them are already assigned to someone else and will be moved.' : ''}',
+              '${reassigned > 0 ? '\n\n$reassigned of them are already assigned to someone else and will be moved.' : ''}',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
@@ -144,11 +154,15 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
 
     setState(() => _busy = true);
     try {
-      final result = await _db.rpc('admin_assign_orders', params: {
-        'p_order_ids': targets.map((o) => o['id']).toList(),
-        'p_driver_id': driverId,
-      });
-      final saved = (result as num?)?.toInt() ?? 0;
+      // Admins pass the order guard. The status filter skips orders that a
+      // driver started or finished since this list was loaded.
+      final rows = await _db
+          .from('delivery_requests')
+          .update({'driver_id': driverId, 'status': OrderStatus.assigned})
+          .inFilter('id', targets.map((o) => o['id']).toList())
+          .inFilter('status', [OrderStatus.pending, OrderStatus.assigned])
+          .select('id');
+      final saved = (rows as List).length;
       if (!mounted) return;
       if (saved == 0) {
         _snack('Nothing was saved. The orders may have changed. Pull to refresh and try again.', error: true);
@@ -177,13 +191,13 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
   }
 
   InputDecoration _decoration(String label) => InputDecoration(
-        labelText: label,
-        isDense: true,
-        filled: true,
-        fillColor: Colors.white,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-      );
+    labelText: label,
+    isDense: true,
+    filled: true,
+    fillColor: Colors.white,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+  );
 
   Widget _driverDropdown({required String? value, required ValueChanged<String?> onChanged, String label = 'Choose driver'}) {
     return DropdownButtonFormField<String>(
@@ -275,10 +289,11 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
       if (inTransit > 0) '$inTransit on the way',
     ];
 
-    // Determine Assign Button Label based on driver assignment status
+    // The button assigns the pending orders; its label says to whom.
+    final hasPending = orders.any((o) => o['status'] == 'pending');
     String buttonText = 'Assign';
     if (effectiveDriverId != null) {
-      buttonText = 'Assigned: ${_driverName(effectiveDriverId)}';
+      buttonText = hasPending ? 'Assign to ${_driverName(effectiveDriverId)}' : 'Re-assign to ${_driverName(effectiveDriverId)}';
     }
 
     return Container(
@@ -327,39 +342,39 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child: _selectAll
               ? const Row(children: [
-                  Icon(Icons.check_circle, size: 18, color: Color(0xFF0284C7)),
-                  SizedBox(width: 6),
-                  Expanded(child: Text('Included in "Select All"', style: TextStyle(fontSize: 12.5, color: Color(0xFF0369A1), fontWeight: FontWeight.w600))),
-                ])
+            Icon(Icons.check_circle, size: 18, color: Color(0xFF0284C7)),
+            SizedBox(width: 6),
+            Expanded(child: Text('Included in "Select All"', style: TextStyle(fontSize: 12.5, color: Color(0xFF0369A1), fontWeight: FontWeight.w600))),
+          ])
               : !canAssign
-                  ? Text(
-                      effectiveDriverId != null ? 'Assigned to ${_driverName(effectiveDriverId)}' : 'Nothing left to assign in this barangay.',
-                      style: const TextStyle(fontSize: 12.5, color: Color(0xFF15803D), fontWeight: FontWeight.bold),
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _driverDropdown(
-                          value: effectiveDriverId,
-                          label: 'Assign $barangay to',
-                          onChanged: (v) => setState(() => _groupDriver[barangay] = v),
-                        ),
-                        const SizedBox(height: 10),
-                        SizedBox(
-                          height: 46,
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: effectiveDriverId != null ? const Color(0xFF15803D) : const Color(0xFF0284C7),
-                            ),
-                            onPressed: (_busy || effectiveDriverId == null)
-                                ? null
-                                : () => _assign(orders: orders, driverId: effectiveDriverId, label: barangay),
-                            icon: Icon(effectiveDriverId != null ? Icons.check_circle : Icons.person_add_alt_1, size: 18),
-                            label: Text(buttonText, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                          ),
-                        ),
-                      ],
-                    ),
+              ? Text(
+            effectiveDriverId != null ? 'Assigned to ${_driverName(effectiveDriverId)}' : 'Nothing left to assign in this barangay.',
+            style: const TextStyle(fontSize: 12.5, color: Color(0xFF15803D), fontWeight: FontWeight.bold),
+          )
+              : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _driverDropdown(
+                value: effectiveDriverId,
+                label: 'Assign $barangay to',
+                onChanged: (v) => setState(() => _groupDriver[barangay] = v),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 46,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: effectiveDriverId != null ? const Color(0xFF15803D) : const Color(0xFF0284C7),
+                  ),
+                  onPressed: (_busy || effectiveDriverId == null)
+                      ? null
+                      : () => _assign(orders: orders, driverId: effectiveDriverId, label: barangay),
+                  icon: Icon(effectiveDriverId != null ? Icons.check_circle : Icons.person_add_alt_1, size: 18),
+                  label: Text(buttonText, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                ),
+              ),
+            ],
+          ),
         ),
 
         if (open) ...orders.map(_orderTile),
@@ -392,10 +407,11 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
             return const Center(child: CircularProgressIndicator());
           }
           if (snapshot.hasError) {
-            return Center(child: Text("Couldn't load orders: ${snapshot.error}"));
+            return Center(child: Text("Couldn't load orders: ${friendlyError(snapshot.error)}"));
           }
 
-          final open = (snapshot.data ?? []).where((r) => r['status'] != 'delivered').toList();
+          const openStatuses = ['pending', 'assigned', 'in_transit'];
+          final open = (snapshot.data ?? []).where((r) => openStatuses.contains(r['status'])).toList();
           if (open.isEmpty) {
             return const Center(
               child: Padding(
@@ -479,7 +495,7 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
                               : () => _assign(orders: assignableAll, driverId: _allDriverId!, label: 'all barangays'),
                           child: _busy
                               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : Text(_allDriverId != null ? 'Assigned: ${_driverName(_allDriverId)}' : 'Assign All', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              : Text(_allDriverId != null ? 'Assign all to ${_driverName(_allDriverId)}' : 'Assign All', style: const TextStyle(fontWeight: FontWeight.bold)),
                         ),
                       ),
                     ]),

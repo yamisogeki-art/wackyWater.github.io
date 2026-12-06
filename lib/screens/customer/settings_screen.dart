@@ -2,7 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/language_service.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/validators.dart';
 import '../../widgets/water_ripple_scaffold.dart';
+
+/// Keep in step with `version:` in pubspec.yaml (or read it with package_info_plus).
+const String kAppVersion = '1.4.0+18';
 
 class CustomerSettingsScreen extends StatefulWidget {
   const CustomerSettingsScreen({super.key});
@@ -83,14 +87,25 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
             onPressed: () async {
-              final userId = _db.auth.currentUser?.id;
-              if (userId != null) {
-                await _db.from('profiles').update({
-                  'full_name': nameC.text.trim(),
-                  'phone': phoneC.text.trim().isEmpty ? null : phoneC.text.trim(),
-                }).eq('id', userId);
+              final nameErr = InputValidators.lettersOnly(nameC.text, fieldName: 'Full name');
+              final phoneErr = InputValidators.optionalPhone(phoneC.text);
+              if (nameErr != null || phoneErr != null) {
+                ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(nameErr ?? phoneErr!)));
+                return;
               }
-              if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+              try {
+                // Server function: can change name and phone, never the role.
+                await _db.rpc('update_my_profile', params: {
+                  'p_full_name': nameC.text.trim(),
+                  'p_phone': phoneC.text.trim(),
+                });
+                if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+              } catch (e) {
+                if (dialogContext.mounted) {
+                  ScaffoldMessenger.of(dialogContext)
+                      .showSnackBar(SnackBar(content: Text('Could not save: ${friendlyError(e)}')));
+                }
+              }
             },
             child: const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
@@ -174,27 +189,6 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
 
                     const SizedBox(height: 24),
 
-                    // SECTION 2: NOTIFICATIONS
-                    _sectionHeader(LanguageService.t('notifications')),
-                    Container(
-                      decoration: _cardBoxDecoration(),
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: LanguageService.pushNotificationsEnabled,
-                        builder: (context, enabled, _) {
-                          return SwitchListTile(
-                            secondary: const Icon(Icons.notifications_active_outlined, color: AppColors.primary),
-                            title: const Text('Push Notifications', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                            subtitle: const Text('Reorder reminders, announcements, and order status updates', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                            value: enabled,
-                            activeTrackColor: const Color(0xFF0284C7),
-                            onChanged: (v) => LanguageService.pushNotificationsEnabled.value = v,
-                          );
-                        },
-                      ),
-                    ),
-
-                    const SizedBox(height: 24),
-
                     // SECTION 3: PREFERENCES
                     _sectionHeader(LanguageService.t('preferences')),
                     Container(
@@ -266,7 +260,11 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () => _showInfoModal(
                               LanguageService.t('terms'),
-                              'Terms of Service:\n\n1. Water refills ordered through Wacky Water are delivered directly to verified customer locations.\n2. Delivery fee is computed based on distance from Libertad hub.\n3. Orders may be cancelled prior to driver assignment.',
+                              'Terms of Service:\n\n'
+                              '1. Water refills ordered through Wacky Water are delivered to your saved address within our service area (Tungawan, and the covered barangays of R.T. Lim and Ipil).\n'
+                              '2. The delivery fee is charged per gallon and depends on your town (Tungawan, R.T. Lim or Ipil). The price shown before you confirm is the price you pay.\n'
+                              '3. Payment is cash on delivery.\n'
+                              '4. You may cancel an order while it is still pending (before a driver is assigned).',
                             ),
                           ),
                           const Divider(height: 1),
@@ -276,7 +274,12 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () => _showInfoModal(
                               LanguageService.t('privacy'),
-                              'Privacy Policy:\n\nYour account information, saved addresses, contact numbers, and delivery history are kept confidential and used solely for delivering pure water refills and calculating station demand forecasts.',
+                              'Privacy Notice (Data Privacy Act of 2012, RA 10173)\n\n'
+                              'What we collect: your name, email, mobile number, saved delivery addresses and their map location, order and payment history, household details you choose to enter, and, during account verification, a photo of your ID and a check that a face appears in your photo.\n\n'
+                              'Why: to deliver your orders, contact you about them, verify accounts, and forecast how much water the station needs. Forecasts use totals per day and per barangay, not your personal details.\n\n'
+                              'Who sees it: station staff and the driver assigned to your order (name, phone and address only). We do not sell or share your data.\n\n'
+                              'How long: while your account is active, and sales records as long as the law requires.\n\n'
+                              'Your rights: you may ask to see, correct or delete your data by contacting the station.',
                             ),
                           ),
                           const Divider(height: 1),
@@ -286,7 +289,7 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () => _showInfoModal(
                               LanguageService.t('about'),
-                              'About Wacky Water App:\n\nVersion: 1.3.0+14\nStation: Libertad, Tungawan, Zamboanga Sibugay\n\nWacky Water brings purified water refills straight to your doorstep with live route scheduling and machine learning demand forecasting.',
+                              'About Wacky Water App:\n\nVersion: $kAppVersion\nStation: Libertad, Tungawan, Zamboanga Sibugay\n\nWacky Water brings purified water refills to your doorstep, with delivery scheduling by barangay and machine-learning forecasts of daily demand for the station.',
                             ),
                           ),
                         ],

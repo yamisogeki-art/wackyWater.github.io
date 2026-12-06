@@ -25,47 +25,41 @@ class ReminderNotificationCard extends StatelessWidget {
     } else {
       when = 'within $daysUntil ${daysUntil == 1 ? 'day' : 'days'}';
     }
-    return 'Your water supply may run low soon. We predict you will need '
+    return 'Based on your usual schedule, you may need '
         '$gallons ${gallons == 1 ? 'gallon' : 'gallons'} $when. Order now?';
   }
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white,
-      elevation: 0,
-      borderRadius: BorderRadius.circular(20),
+      color: AppColors.mist,
+      borderRadius: BorderRadius.circular(18),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.border),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 12, offset: const Offset(0, 4))],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(8)),
-                    child: const Icon(Icons.water_drop, color: Colors.white, size: 18),
-                  ),
-                  const SizedBox(width: 10),
-                  const Text('Wacky Water', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                  const Spacer(),
-                  const Text('now', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
-                ],
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                child: const Icon(Icons.event_outlined, color: AppColors.primary, size: 21),
               ),
-              const SizedBox(height: 10),
-              const Text('Reminder', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-              const SizedBox(height: 2),
-              Text(_message, style: const TextStyle(fontSize: 14, height: 1.35)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Refill reminder',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF0C4A6E))),
+                    const SizedBox(height: 2),
+                    Text(_message, style: const TextStyle(fontSize: 13, height: 1.35, color: Color(0xFF0C4A6E))),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right, color: AppColors.primary),
             ],
           ),
         ),

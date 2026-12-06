@@ -83,6 +83,13 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
 
   String? get _area => _order?['area'] as String?;
 
+  /// Price per gallon as saved on the order (total minus fee, per gallon).
+  double get _pricePerGallon {
+    final g = _gallons;
+    if (_order == null || g <= 0) return widget.pricePerGallon;
+    return (_total - _deliveryFee) / g;
+  }
+
   @override
   Widget build(BuildContext context) {
     final gallons = _gallons;
@@ -154,7 +161,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
                     const SizedBox(height: 8),
                     _row('Gallons', '$gallons ${gallons == 1 ? 'gallon' : 'gallons'}'),
                     _row('Water Type', _waterType == 'mineral' ? 'Mineral' : 'Purified'),
-                    _row('Price per Gallon', '₱${widget.pricePerGallon.toStringAsFixed(2)}'),
+                    _row('Price per Gallon', '₱${_pricePerGallon.toStringAsFixed(2)}'),
                     if (area != null && area.isNotEmpty) _row('Area', area),
                     if (fee > 0) _row('Delivery Fee', '₱${fee.toStringAsFixed(2)}'),
                     _row('Total Price', '₱${_total.toStringAsFixed(2)}'),
@@ -195,6 +202,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen> {
                     context,
                     MaterialPageRoute(builder: (_) => const OrderHistoryScreen()),
                   ),
+                  // Back from history returns to the home screen.
                   child: const Text(
                     'VIEW ORDER HISTORY',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),

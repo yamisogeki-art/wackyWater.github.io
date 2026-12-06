@@ -1,30 +1,105 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+// Unit tests for WackySmart's pure logic (no Supabase or network needed).
+// Run with: flutter test
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:final1/main.dart';
+import 'package:final1/constants/pricing.dart';
+import 'package:final1/constants/service_areas.dart';
+import 'package:final1/services/delivery_fee_service.dart';
+import 'package:final1/utils/format.dart';
+import 'package:final1/utils/validators.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const WackySmartApp());
+  group('Service areas', () {
+    test('town is read from the part after the comma', () {
+      expect(municipalityOf('Libertad (Poblacion), Tungawan'), kTungawan);
+      expect(municipalityOf('Pres. Roxas (Poblacion), R.T. Lim'), kRtLim);
+      expect(municipalityOf('Bacalan, Ipil'), kIpil);
+      expect(municipalityOf('Somewhere, Zamboanga City'), isNull);
+      expect(municipalityOf(null), isNull);
+    });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    test('same barangay name in two towns stays separate', () {
+      expect(isServiceable('Poblacion, Ipil'), isTrue);
+      expect(isServiceable('Poblacion, Tungawan'), isFalse);
+    });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    test('fixed spellings are the ones saved', () {
+      expect(isServiceable('Labi, Ipil'), isTrue);
+      expect(isServiceable('Bulu-an, Ipil'), isTrue);
+    });
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    test('station area is serviceable', () {
+      expect(isServiceable(kStationArea), isTrue);
+    });
+
+    test('no duplicate areas in the dropdown', () {
+      expect(serviceableAreas.toSet().length, serviceableAreas.length);
+    });
+  });
+
+  group('Delivery fee by town (default rates)', () {
+    const rates = DeliveryRates();
+
+    test('Tungawan / R.T. Lim / Ipil tiers', () {
+      expect(rates.feeForArea('Libertad (Poblacion), Tungawan'), 5);
+      expect(rates.feeForArea('Pres. Roxas (Poblacion), R.T. Lim'), 10);
+      expect(rates.feeForArea('Bacalan, Ipil'), 15);
+    });
+
+    test('fee info for a covered address', () {
+      final info = deliveryFeeForArea('Bacalan, Ipil');
+      expect(info.isOutOfCoverage, isFalse);
+      expect(info.feePerGallon, DeliveryFeeService.currentRates.ipilTier);
+    });
+
+    test('empty or outside areas are blocked', () {
+      expect(deliveryFeeForArea(null).isOutOfCoverage, isTrue);
+      expect(deliveryFeeForArea('  ').isOutOfCoverage, isTrue);
+      expect(deliveryFeeForArea('Centro, Zamboanga City').isOutOfCoverage, isTrue);
+    });
+  });
+
+  group('Phone validation (PH mobile)', () {
+    test('accepts 09XXXXXXXXX and +639XXXXXXXXX', () {
+      expect(InputValidators.phone('09171234567'), isNull);
+      expect(InputValidators.phone('+639171234567'), isNull);
+      expect(InputValidators.phone('0917 123 4567'), isNull);
+    });
+
+    test('rejects wrong formats', () {
+      expect(InputValidators.phone('9171234567'), isNotNull);
+      expect(InputValidators.phone('0917123456'), isNotNull);
+      expect(InputValidators.phone('08171234567'), isNotNull);
+      expect(InputValidators.phone(''), isNotNull);
+    });
+
+    test('optional phone allows empty', () {
+      expect(InputValidators.optionalPhone(''), isNull);
+      expect(InputValidators.optionalPhone('123'), isNotNull);
+    });
+  });
+
+  group('Formatting', () {
+    test('money', () {
+      expect(money(0), '₱0.00');
+      expect(money(1250), '₱1,250.00');
+      expect(money(1234567.5), '₱1,234,567.50');
+    });
+
+    test('gallons', () {
+      expect(gallonsLabel(1), '1 gallon');
+      expect(gallonsLabel(3), '3 gallons');
+      expect(fmtNum(2.5), '2.5');
+    });
+
+    test('dates and times', () {
+      final d = DateTime(2026, 12, 6, 0, 5);
+      expect(formatLongDate(d), 'December 6, 2026');
+      expect(formatShortDate(d), 'Dec 6');
+      expect(formatTime12(d), '12:05 AM');
+      expect(formatTime12(DateTime(2026, 1, 1, 13, 30)), '1:30 PM');
+      expect(isoDate(d), '2026-12-06');
+    });
   });
 }

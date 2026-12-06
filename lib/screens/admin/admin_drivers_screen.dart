@@ -3,7 +3,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../theme/app_colors.dart';
 import '../../utils/validators.dart';
-import 'admin_drawer.dart';
 
 class AdminDriversScreen extends StatefulWidget {
   const AdminDriversScreen({super.key});
@@ -18,27 +17,12 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
   late Future<List<Map<String, dynamic>>> _drivers = _load();
 
   Future<List<Map<String, dynamic>>> _load() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('profiles')
-          .select('id, full_name, phone, vehicle')
-          .eq('role', 'driver')
-          .order('full_name');
-      return List<Map<String, dynamic>>.from(rows);
-    } catch (_) {
-      // Fallback if vehicle column is missing in database schema
-      final rows = await Supabase.instance.client
-          .from('profiles')
-          .select('id, full_name, phone')
-          .eq('role', 'driver')
-          .order('full_name');
-      return List<Map<String, dynamic>>.from(
-        rows.map((r) => {
-              ...r,
-              'vehicle': 'L300',
-            }),
-      );
-    }
+    final rows = await Supabase.instance.client
+        .from('profiles')
+        .select('id, full_name, phone, vehicle, is_active')
+        .eq('role', 'driver')
+        .order('full_name');
+    return List<Map<String, dynamic>>.from(rows);
   }
 
   void _reload() => setState(() => _drivers = _load());
@@ -120,28 +104,24 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
               onPressed: () async {
+                final err = InputValidators.lettersOnly(nameC.text, fieldName: 'Full name') ??
+                    InputValidators.optionalPhone(phoneC.text);
+                if (err != null) {
+                  ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text(err)));
+                  return;
+                }
                 try {
                   await Supabase.instance.client.from('profiles').update({
                     'full_name': nameC.text.trim(),
                     'phone': phoneC.text.trim().isEmpty ? null : phoneC.text.trim(),
                     'vehicle': selectedVehicle,
                   }).eq('id', driver['id']);
-
                   if (dialogContext.mounted) Navigator.pop(dialogContext, true);
-                } catch (_) {
-                  try {
-                    await Supabase.instance.client.from('profiles').update({
-                      'full_name': nameC.text.trim(),
-                      'phone': phoneC.text.trim().isEmpty ? null : phoneC.text.trim(),
-                    }).eq('id', driver['id']);
-
-                    if (dialogContext.mounted) Navigator.pop(dialogContext, true);
-                  } catch (e) {
-                    if (dialogContext.mounted) {
-                      ScaffoldMessenger.of(dialogContext).showSnackBar(
-                        SnackBar(content: Text('Failed to update driver: $e')),
-                      );
-                    }
+                } catch (e) {
+                  if (dialogContext.mounted) {
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      SnackBar(content: Text('Failed to update driver: ${friendlyError(e)}')),
+                    );
                   }
                 }
               },
@@ -168,43 +148,39 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
     }
   }
 
-  Future<void> _deleteDriver(Map<String, dynamic> driver) async {
+  /// Drivers are deactivated, not deleted: their past deliveries and sales
+  /// keep pointing at them, and a deactivated driver cannot use the app.
+  Future<void> _setActive(Map<String, dynamic> driver, bool active) async {
     final driverName = (driver['full_name'] as String?)?.trim() ?? 'Driver';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Delete Driver Account?'),
-        content: Text('Are you sure you want to delete $driverName\'s account? This action cannot be undone.'),
+        title: Text(active ? 'Reactivate driver?' : 'Deactivate driver?'),
+        content: Text(active
+            ? '$driverName will be able to sign in and receive deliveries again.'
+            : '$driverName will no longer be able to use the app. Their delivery history is kept.'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: active ? AppColors.primary : Colors.red),
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete Driver'),
+            child: Text(active ? 'Reactivate' : 'Deactivate'),
           ),
         ],
       ),
     );
-
-    if (confirmed == true) {
-      try {
-        await Supabase.instance.client.from('profiles').delete().eq('id', driver['id']);
-        _reload();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(backgroundColor: Colors.red, content: Text('Driver $driverName deleted.')),
-          );
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to delete driver: $e')),
-          );
-        }
+    if (confirmed != true) return;
+    try {
+      await Supabase.instance.client.from('profiles').update({'is_active': active}).eq('id', driver['id']);
+      _reload();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$driverName ${active ? 'reactivated' : 'deactivated'}.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not update: ${friendlyError(e)}')));
       }
     }
   }
@@ -212,7 +188,6 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      drawer: const AdminDrawer(selected: -1),
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: const Text('Driver Fleet Management'),
@@ -231,6 +206,9 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
             return const Center(child: CircularProgressIndicator());
           }
 
+          if (snapshot.hasError) {
+            return Center(child: Text('Could not load drivers: ${friendlyError(snapshot.error)}'));
+          }
           final list = snapshot.data ?? [];
           if (list.isEmpty) {
             return const Center(
@@ -259,6 +237,7 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
               final name = (d['full_name'] as String?)?.trim();
               final phone = (d['phone'] as String?)?.trim();
               final vehicle = (d['vehicle'] as String?) ?? 'L300';
+              final active = d['is_active'] != false;
               final title = (name != null && name.isNotEmpty) ? name : 'Driver #${d['id'].toString().substring(0, 8)}';
 
               return Container(
@@ -275,7 +254,8 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
                     foregroundColor: Color(0xFF0284C7),
                     child: Icon(Icons.person),
                   ),
-                  title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  title: Text(active ? title : '$title (deactivated)',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: active ? null : Colors.grey)),
                   subtitle: Padding(
                     padding: const EdgeInsets.only(top: 4.0),
                     child: Column(
@@ -307,9 +287,10 @@ class _AdminDriversScreenState extends State<AdminDriversScreen> {
                         onPressed: () => _openEdit(d),
                       ),
                       IconButton(
-                        tooltip: 'Delete Driver',
-                        icon: const Icon(Icons.delete_outline, color: Colors.red),
-                        onPressed: () => _deleteDriver(d),
+                        tooltip: active ? 'Deactivate driver' : 'Reactivate driver',
+                        icon: Icon(active ? Icons.person_off_outlined : Icons.person_add_alt,
+                            color: active ? Colors.red : Colors.green),
+                        onPressed: () => _setActive(d, !active),
                       ),
                     ],
                   ),
@@ -384,7 +365,7 @@ class _CreateDriverSheetState extends State<_CreateDriverSheet> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: Colors.red.shade700, content: Text('Error creating driver: $e')),
+          SnackBar(backgroundColor: Colors.red.shade700, content: Text('Error creating driver: ${friendlyError(e)}')),
         );
       }
     } finally {
@@ -411,7 +392,7 @@ class _CreateDriverSheetState extends State<_CreateDriverSheet> {
                 controller: _nameC,
                 textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(labelText: 'Full name', border: OutlineInputBorder()),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'Full name is required' : null,
+                validator: (v) => InputValidators.lettersOnly(v, fieldName: 'Full name'),
               ),
               const SizedBox(height: 12),
               TextFormField(
@@ -425,6 +406,7 @@ class _CreateDriverSheetState extends State<_CreateDriverSheet> {
                 controller: _phoneC,
                 keyboardType: TextInputType.phone,
                 decoration: const InputDecoration(labelText: 'Phone (optional)', border: OutlineInputBorder()),
+                validator: InputValidators.optionalPhone,
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(

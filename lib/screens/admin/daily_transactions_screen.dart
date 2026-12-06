@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../constants/service_areas.dart';
 import '../../services/delivery_fee_service.dart';
 import '../../utils/format.dart';
+import '../../utils/validators.dart';
 import 'admin_drawer.dart';
 
 /// Admin screen for reviewing and editing driver-submitted water sales records
@@ -15,12 +16,8 @@ class DailyTransactionsScreen extends StatefulWidget {
 }
 
 class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
-  static const double _purifiedPrice = 20.0;
-  static const double _mineralPrice = 20.0;
+  double get _purifiedPrice => DeliveryFeeService.currentRates.pricePerGallon;
 
-  double _priceFor(String waterType) => waterType == 'mineral' ? _mineralPrice : _purifiedPrice;
-
-  late final Stream<List> _ordersStream;
   late final Stream<List> _transactionsStream;
   late final Stream<List> _gallonLogsStream;
   List _customers = [];
@@ -37,11 +34,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   @override
   void initState() {
     super.initState();
-    _ordersStream = Supabase.instance.client
-        .from('delivery_requests')
-        .stream(primaryKey: ['id'])
-        .order('requested_at', ascending: false);
-
     _transactionsStream = Supabase.instance.client
         .from('customer_transactions')
         .stream(primaryKey: ['id'])
@@ -54,6 +46,9 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
 
     _loadCustomers();
     _loadDrivers();
+    DeliveryFeeService.fetchRates().then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   Future<void> _loadCustomers() async {
@@ -93,21 +88,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     }
   }
 
-  Future<double> _resolveFee(String? area) async {
-    try {
-      final dynamic svc = DeliveryFeeService;
-      final rates = await svc.fetchRates();
-      final norm = (area ?? '').toLowerCase();
-      if (norm.contains('ipil')) return (rates.ipilTier as num).toDouble();
-      if (norm.contains('lim') || norm.contains('roseller')) {
-        return (rates.rtLimTier as num).toDouble();
-      }
-      return (rates.baseTier as num).toDouble();
-    } catch (_) {
-      return 5.0;
-    }
-  }
-
   String _todayStr() {
     final now = DateTime.now();
     return '${now.year.toString().padLeft(4, '0')}-'
@@ -139,163 +119,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     if (match.isEmpty) return 'Driver #${driverId.length > 8 ? driverId.substring(0, 8) : driverId}';
     final name = match.first['full_name'] as String?;
     return (name != null && name.trim().isNotEmpty) ? name.trim() : 'Driver';
-  }
-
-  Future<void> _syncDailyAggregate(double gallons) async {
-    try {
-      final today = _todayStr();
-      final existing = await Supabase.instance.client
-          .from('daily_transactions')
-          .select('id, gallons_dispensed')
-          .eq('transaction_date', today)
-          .eq('source', 'customer_transactions')
-          .maybeSingle();
-
-      if (existing != null) {
-        final currentGal = (existing['gallons_dispensed'] as num?)?.toDouble() ?? 0.0;
-        await Supabase.instance.client
-            .from('daily_transactions')
-            .update({'gallons_dispensed': currentGal + gallons})
-            .eq('id', existing['id']);
-      } else {
-        await Supabase.instance.client.from('daily_transactions').insert({
-          'transaction_date': today,
-          'gallons_dispensed': gallons,
-          'source': 'customer_transactions',
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Recorded, but daily aggregate sync note: $e')),
-        );
-      }
-    }
-  }
-
-  Future<void> _promptRecordFromOrder(Map<String, dynamic> order) async {
-    final waterType = (order['water_type'] as String?) ?? 'purified';
-    final gallons = (order['gallons_requested'] as num).toDouble();
-    final customerName = _nameFor(
-      order['customer_id'] as String?,
-      order['customer_name'] as String?,
-    );
-    final area = (order['area'] as String?) ?? 'Tungawan';
-    final fee = await _resolveFee(area);
-    final pricePerGal = _priceFor(waterType);
-    final totalAmount = gallons * (pricePerGal + fee);
-
-    final now = DateTime.now();
-    final dateStr = '${now.month}/${now.day}/${now.year}';
-    final timeStr = formatTime12(now);
-
-    final gallonsController = TextEditingController(text: _fmtNum(gallons));
-    final priceController = TextEditingController(text: pricePerGal.toStringAsFixed(2));
-
-    if (!mounted) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Record Delivery Order', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _summaryField('Date & Time:', '$dateStr at $timeStr'),
-              _summaryField('Customer Name:', customerName),
-              _summaryField('Area:', area),
-              _summaryField('Customer Type:', 'App Customer'),
-              const SizedBox(height: 12),
-              TextField(
-                controller: gallonsController,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Quantity (Gallons)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: priceController,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Price per Gallon (₱)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Total Amount Paid: ${_money(totalAmount)} (Includes ${_money(fee)}/gal delivery fee)',
-                style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF15803D), fontSize: 13),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.black54)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Save Record', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-
-    final pr = double.tryParse(priceController.text) ?? pricePerGal;
-    final gal = double.tryParse(gallonsController.text) ?? gallons;
-    gallonsController.dispose();
-    priceController.dispose();
-
-    if (confirmed == true) {
-      final finalTotal = gal * (pr + fee);
-
-      await Supabase.instance.client.from('customer_transactions').insert({
-        'customer_id': order['customer_id'],
-        'customer_name': customerName,
-        'delivery_request_id': order['id'],
-        'driver_id': order['driver_id'],
-        'driver_name': order['driver_name'],
-        'area': area,
-        'location': area,
-        'order_type': order['order_type'] ?? 'refill',
-        'transaction_date': _todayStr(),
-        'gallons': gal,
-        'price_per_gallon': pr,
-        'delivery_fee_per_gallon': fee,
-        'water_type': waterType,
-        'total_amount': finalTotal,
-        'amount': finalTotal,
-        'amount_paid': finalTotal,
-        'status': 'paid',
-        'payment_method': 'cod',
-        'source_type': 'assigned_delivery',
-      });
-
-      await _syncDailyAggregate(gal);
-
-      if (mounted) {
-        _snack('Delivery order recorded in sales history.', ok: true);
-      }
-    }
-  }
-
-  Widget _summaryField(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2.0),
-      child: Row(
-        children: [
-          Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF64748B))),
-          const SizedBox(width: 6),
-          Expanded(child: Text(value, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)))),
-        ],
-      ),
-    );
   }
 
   String _fmtNum(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
@@ -957,7 +780,8 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
   ],
   rows: dayRecords.map((t) {
-  final dateRaw = t['transaction_date'] ?? t['created_at'];
+  // created_at has the time; transaction_date is only the day.
+  final dateRaw = t['created_at'] ?? t['transaction_date'];
   DateTime dateVal = DateTime.now();
   if (dateRaw != null) {
   dateVal = DateTime.tryParse(dateRaw.toString()) ?? DateTime.now();
@@ -1107,7 +931,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   );
   }
 
-  Widget _todayTab(List transactions, List deliveredOrders) {
+  Widget _todayTab(List transactions) {
   final today = transactions.where((t) => t['transaction_date'] == _todayStr()).toList();
 
   final Map<String, List> driverGroups = {};
@@ -1123,38 +947,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   return ListView(
   padding: const EdgeInsets.only(bottom: 24, top: 8),
   children: [
-  if (deliveredOrders.isNotEmpty) ...[
-  const _SectionHeader('Delivered Orders Ready to Record'),
-  ...deliveredOrders.map((order) {
-  final custName = _nameFor(
-  order['customer_id'] as String?,
-  order['customer_name'] as String?,
-  );
-  final gal = (order['gallons_requested'] as num?)?.toDouble() ?? 0.0;
-  const fee = 5.0;
-  final totalAmt = gal * (20.0 + fee);
-  final now = DateTime.now();
-
-  return Card(
-  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-  color: Colors.amber.shade50,
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-  child: ListTile(
-  leading: const Icon(Icons.local_shipping_outlined, color: Colors.amber, size: 28),
-  title: Text(
-  '$custName • ${_fmtNum(gal)} Gal (${order['water_type'] ?? 'Purified'})',
-  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-  ),
-  subtitle: Text('Order #${order['id']} • App Customer • ${_money(totalAmt)} • ${now.month}/${now.day}/${now.year}'),
-  trailing: ElevatedButton(
-  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
-  onPressed: () => _promptRecordFromOrder(order),
-  child: const Text('Record'),
-  ),
-  ),
-  );
-  }),
-  ],
   _SectionHeader("Today's Driver Records (${today.length} Sales • ${_fmtNum(totalGal)} Gal • ${_money(totalCash)})"),
   if (today.isEmpty)
   const Padding(
@@ -1286,7 +1078,20 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   if (idx == 0) {
   return Padding(
   padding: const EdgeInsets.only(bottom: 8),
-  child: SizedBox(
+  child: Column(
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  children: [
+  Container(
+  padding: const EdgeInsets.all(10),
+  margin: const EdgeInsets.only(bottom: 8),
+  decoration: BoxDecoration(color: Colors.amber.shade50, borderRadius: BorderRadius.circular(10)),
+  child: Text(
+  'Gallon logs are for historical or offline sales only. App deliveries and walk-in sales are '
+  'recorded automatically - do not log them here too, or the forecast counts them twice.',
+  style: TextStyle(fontSize: 11.5, color: Colors.amber.shade900),
+  ),
+  ),
+  SizedBox(
   width: double.infinity,
   child: FilledButton.icon(
   style: FilledButton.styleFrom(
@@ -1298,6 +1103,8 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   icon: const Icon(Icons.add),
   label: const Text('Add Gallon Log', style: TextStyle(fontWeight: FontWeight.bold)),
   ),
+  ),
+  ],
   ),
   );
   }
@@ -1454,13 +1261,13 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   return DefaultTabController(
   length: 2,
   child: Scaffold(
-  drawer: const AdminDrawer(selected: AdminNav.dashboard),
+  drawer: const AdminDrawer(selected: AdminNav.sales),
   appBar: AppBar(
-  title: const Text('Driver Sales Records'),
+  title: const Text('Sales Records'),
   bottom: const TabBar(
   tabs: [
   Tab(text: 'Today'),
-  Tab(text: 'All Records'),
+  Tab(text: 'Gallon Logs'),
   ],
   ),
   ),
@@ -1471,19 +1278,13 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   return const Center(child: CircularProgressIndicator());
   }
   if (txSnap.hasError) {
-  return Center(child: Text('Error loading transactions: ${txSnap.error}'));
+  return Center(child: Text('Error loading transactions: ${friendlyError(txSnap.error)}'));
   }
   final transactions = txSnap.data ?? [];
 
-  return StreamBuilder<List>(
-  stream: _ordersStream,
-  builder: (context, ordSnap) {
-  final orders = ordSnap.data ?? [];
-  final deliveredOrders = orders.where((o) => o['status'] == 'delivered').toList();
-
   return TabBarView(
   children: [
-  _todayTab(transactions, deliveredOrders),
+  _todayTab(transactions),
   StreamBuilder<List>(
   stream: _gallonLogsStream,
   builder: (context, logSnap) {
@@ -1497,8 +1298,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   },
   ),
   ],
-  );
-  },
   );
   },
   ),

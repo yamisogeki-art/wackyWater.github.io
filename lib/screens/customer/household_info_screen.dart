@@ -96,8 +96,8 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
         'avg_daily_consumption_liters': double.parse(_consumptionController.text.trim()),
         'order_frequency_days': _frequencyDays,
         'usual_gallons_per_order': int.parse(_gallonsController.text.trim()),
-        'updated_at': DateTime.now().toIso8601String(),
-      });
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }, onConflict: 'customer_id');
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -141,6 +141,7 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
                       what: 'the number of people in your house',
                       controller: _peopleController,
                       hint: 'e.g. 5',
+                      max: 30,
                     ),
                     const SizedBox(height: 18),
                     _buildField(
@@ -150,11 +151,12 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
                       hint: 'e.g. 20',
                       suffixText: 'Liters',
                       isDecimal: true,
+                      max: 500,
                     ),
                     const SizedBox(height: 18),
                     const FieldLabel('How often do you order water?'),
                     DropdownButtonFormField<int>(
-                      value: _frequencyDays,
+                      initialValue: _frequencyDays,
                       decoration: outlinedField(),
                       icon: const Icon(Icons.keyboard_arrow_down),
                       items: _frequencyOptions
@@ -170,7 +172,9 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
                       what: 'how many gallons you usually order',
                       controller: _gallonsController,
                       hint: 'e.g. 5',
+                      max: 50,
                     ),
+                    _consistencyHint(),
                     const SizedBox(height: 32),
                     SizedBox(
                       height: 52,
@@ -207,6 +211,7 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
     required String hint,
     String? suffixText,
     bool isDecimal = false,
+    required num max,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -223,20 +228,42 @@ class _HouseholdInfoScreenState extends State<HouseholdInfoScreen> {
                 : FilteringTextInputFormatter.digitsOnly,
           ],
           decoration: outlinedField(hint: hint, suffixText: suffixText),
+          onChanged: (_) => setState(() {}),
           validator: (v) {
             final text = v?.trim() ?? '';
             if (text.isEmpty) return 'Please enter $what';
             if (isDecimal) {
               final n = double.tryParse(text);
               if (n == null || n <= 0) return 'Enter an amount greater than 0';
+              if (n > max) return 'That seems too high (max $max)';
             } else {
               final n = int.tryParse(text);
               if (n == null || n < 1) return 'Enter a number of 1 or more';
+              if (n > max) return 'That seems too high (max $max)';
             }
             return null;
           },
         ),
       ],
+    );
+  }
+
+  /// One refill gallon (5-gal container) holds about 18.9 liters. If daily use
+  /// and order habits disagree a lot, gently point it out.
+  Widget _consistencyHint() {
+    final liters = double.tryParse(_consumptionController.text.trim());
+    final gallons = int.tryParse(_gallonsController.text.trim());
+    if (liters == null || gallons == null || liters <= 0 || gallons <= 0) return const SizedBox.shrink();
+    final impliedDaily = gallons * 18.9 / _frequencyDays;
+    final ratio = impliedDaily / liters;
+    if (ratio > 0.5 && ratio < 2) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Text(
+        '$gallons gallons every $_frequencyDays days is about ${impliedDaily.toStringAsFixed(0)} liters a day, '
+        'but you entered ${liters.toStringAsFixed(0)} liters. Please check both numbers.',
+        style: TextStyle(fontSize: 12, color: Colors.orange.shade800),
+      ),
     );
   }
 }

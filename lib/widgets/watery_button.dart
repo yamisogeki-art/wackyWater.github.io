@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../theme/water_theme.dart';
+import '../theme/app_colors.dart';
 
 class WateryButton extends StatelessWidget {
   final String label;
@@ -34,7 +34,7 @@ class WateryButton extends StatelessWidget {
       onPressed: onPressed,
       startColor: const Color(0xFFE0F2FE),
       endColor: const Color(0xFFBAE6FD),
-      textColor: WaterTheme.inkDark,
+      textColor: AppColors.inkDark,
       fullWidth: fullWidth,
     );
   }

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../utils/validators.dart';
 
 import 'admin_announcements_screen.dart';
 
@@ -71,7 +74,7 @@ class _AdminEmergencyReportsScreenState extends State<AdminEmergencyReportsScree
       }).eq('id', id);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not update: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not update: ${friendlyError(e)}')));
       }
     }
   }
@@ -141,39 +144,47 @@ class _AdminEmergencyReportsScreenState extends State<AdminEmergencyReportsScree
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(_labels[category] ?? 'Emergency',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white)),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF0F172A))),
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
                   child: Text(status.toUpperCase(),
-                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+                      style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w800)),
                 ),
               ],
             ),
             const SizedBox(height: 6),
             Text('$driver${created == null ? '' : '  -  ${_ago(created)}'}',
-                style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
             const SizedBox(height: 8),
             Text('${r['message']}',
-                style: const TextStyle(fontSize: 12, color: Colors.white)),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF0F172A))),
             if (r['delivery_request_id'] != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text('Order #${r['delivery_request_id']}',
-                    style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
               ),
             if (lat != null && lng != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text('Location: ${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
-                    style: const TextStyle(fontSize: 12, color: Colors.white70)),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                  onPressed: () => launchUrl(
+                    Uri.parse('https://www.google.com/maps/search/?api=1&query=$lat,$lng'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                  icon: const Icon(Icons.map_outlined, size: 16),
+                  label: Text('Open in map (${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)})',
+                      style: const TextStyle(fontSize: 12)),
+                ),
               ),
             if ((r['admin_note'] as String?)?.isNotEmpty ?? false)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text('Admin note: ${r['admin_note']}',
-                    style: const TextStyle(fontSize: 12, color: Colors.white70, fontStyle: FontStyle.italic)),
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontStyle: FontStyle.italic)),
               ),
             if (status != 'resolved') ...[
               const SizedBox(height: 10),
@@ -231,7 +242,7 @@ class _AdminEmergencyReportsScreenState extends State<AdminEmergencyReportsScree
               return const Center(child: CircularProgressIndicator());
             }
             if (snap.hasError) {
-              return Center(child: Text("Couldn't load reports: ${snap.error}"));
+              return Center(child: Text("Couldn't load reports: ${friendlyError(snap.error)}"));
             }
             final all = snap.data ?? [];
             final active = all.where((r) => r['status'] != 'resolved').toList();

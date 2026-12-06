@@ -3,7 +3,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/format.dart';
 import '../../widgets/water_ripple_scaffold.dart';
+import '../../constants/pricing.dart';
 import '../../services/delivery_fee_service.dart';
+import '../../utils/validators.dart';
 
 typedef Rows = List<Map<String, dynamic>>;
 
@@ -43,44 +45,40 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
   (String, Color, Color) _pill(String status) {
     switch (status) {
       case 'delivered':
-        return ('Delivered', AppColors.successGreen, AppColors.successBg);
+        return ('Delivered', AppColors.statusDelivered, AppColors.statusDeliveredBg);
       case 'in_transit':
         return ('On the way', AppColors.statusInTransit, AppColors.statusInTransitBg);
       case 'assigned':
-        return ('Assigned', AppColors.statusInTransit, AppColors.statusInTransitBg);
+        return ('Assigned', AppColors.statusAssigned, AppColors.statusAssignedBg);
       case 'cancelled':
-        return ('Cancelled', Colors.red, const Color(0xFFFEE2E2));
+        return ('Cancelled', AppColors.statusCredit, AppColors.statusCreditBg);
       default:
         return ('Pending', AppColors.statusPending, AppColors.statusPendingBg);
     }
   }
 
-  /// Returns (price, isEstimate). Null-safe at every step; falls back from the
-  /// transaction ledger, to the stored order total, to a computed estimate.
+  /// Returns (price, isEstimate): the recorded sale first, then the total
+  /// saved on the order, then (for very old orders) an estimate.
   (double, bool) _resolvePrice(Map<String, dynamic> order, Map<String, dynamic>? tx) {
     if (tx != null) {
       final txTotal = (tx['total_amount'] as num?)?.toDouble();
       if (txTotal != null) return (txTotal, false);
-
-      final txGallons = (tx['gallons'] as num?)?.toDouble();
-      final txPerGallon = (tx['price_per_gallon'] as num?)?.toDouble();
-      if (txGallons != null && txPerGallon != null) {
-        return (txGallons * txPerGallon, false);
+      final g = (tx['gallons'] as num?)?.toDouble();
+      final p = (tx['price_per_gallon'] as num?)?.toDouble();
+      if (g != null && p != null) {
+        final fee = (tx['delivery_fee_per_gallon'] as num?)?.toDouble() ?? 0;
+        return (g * (p + fee), false);
       }
     }
 
     final orderTotal = (order['total_amount'] as num?)?.toDouble();
     if (orderTotal != null) return (orderTotal, false);
 
-    final gallons = (order['gallons_requested'] as num?) ?? 0;
-    final gallonCount = gallons.toInt();
+    final gallons = ((order['gallons_requested'] as num?) ?? 0).toDouble();
     final waterType = (order['water_type'] as String?) ?? 'purified';
-    final storedDeliveryFee = (order['delivery_fee'] as num?)?.toDouble();
-    final deliveryFee = storedDeliveryFee ??
-    (gallonCount > 0
-    ? (gallonCount * DeliveryFeeService.currentRates.baseTier)
-        : 0.0);
-    return ( deliveryFee, storedDeliveryFee == null);
+    final storedFee = (order['delivery_fee'] as num?)?.toDouble();
+    final fee = storedFee ?? gallons * DeliveryFeeService.currentRates.feeForArea(order['area'] as String?);
+    return (gallons * pricePerGallonFor(waterType) + fee, true);
   }
 
   Future<void> _cancelOrderWithReason(Map<String, dynamic> order) async {
@@ -143,21 +141,13 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     if (reason == null || !mounted) return;
 
     try {
-      // Only a still-pending order can be cancelled. If a driver was assigned
-      // in the meantime (or RLS blocks the change), no row is returned.
-      final updated = await Supabase.instance.client
-          .from('delivery_requests')
-          .update({
-        'status': 'cancelled',
-        'cancel_reason': reason,
-      })
-          .eq('id', order['id'])
-          .eq('status', 'pending')
-          .select();
+      // Only a still-pending order can be cancelled (checked by the server).
+      final cancelled = await Supabase.instance.client
+          .rpc('cancel_my_order', params: {'p_order_id': '${order['id']}', 'p_reason': reason});
 
       if (!mounted) return;
 
-      if (updated.isEmpty) {
+      if (cancelled != true) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('This order can no longer be cancelled. It may already be assigned.'),
@@ -172,7 +162,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to cancel order: $e')),
+          SnackBar(content: Text('Failed to cancel order: ${friendlyError(e)}')),
         );
       }
     }
@@ -193,7 +183,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
-                      'Could not load your order history.\n${orderSnapshot.error}',
+                      'Could not load your order history.\n${friendlyError(orderSnapshot.error)}',
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.red),
                     ),
@@ -332,7 +322,7 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                         if (isCancelled && cancelReason.isNotEmpty) ...[
                           const SizedBox(height: 6),
                           Text(
-                            'Cancelled by customer: $cancelReason',
+                            cancelReason.startsWith('Driver:') ? 'Not delivered - $cancelReason' : 'Cancelled: $cancelReason',
                             style: const TextStyle(
                               fontSize: 12,
                               color: Colors.red,

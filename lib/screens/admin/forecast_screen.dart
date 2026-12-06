@@ -2,12 +2,15 @@ import 'package:fl_chart/fl_chart.dart';
 import 'admin_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../widgets/confirm_logout.dart';
+import '../../widgets/logout_confirm.dart';
 import '../../constants/auth_config.dart';
 import '../../services/forecast_service.dart';
 
+import '../../constants/ops_config.dart';
+import '../../utils/validators.dart';
+
 /// Daily delivery target (gallons). Drawn as the red line and used for the check/warning icons.
-const double kDailyTargetGal = 300;
+const double kDailyTargetGal = kDailyTargetGallons;
 
 /// Width of one day on the scrollable chart. Raise it to spread the days further apart.
 const double kChartPxPerDay = 30;
@@ -61,7 +64,8 @@ class _ForecastScreenState extends State<ForecastScreen> {
     });
 
     try {
-      final updatedResult = await ForecastService().triggerServerForecast();
+      await ForecastService().triggerServerForecast();
+      final updatedResult = await ForecastService().load(historyDays: 365);
       if (!mounted) return;
       setState(() {
         _forecastFuture = Future.value(updatedResult);
@@ -69,7 +73,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
       _showTodayTomorrow(updatedResult);
     } catch (e) {
       if (!mounted) return;
-      final errorMsg = e.toString().replaceFirst('Exception: ', '');
+      final errorMsg = friendlyError(e);
       setState(() {
         _serverError = errorMsg;
       });
@@ -120,7 +124,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
     final todayForecast = _forecastFor(res, today);
     final todayActual = _actualFor(res, today);
     final tomorrowForecast = _forecastFor(res, tomorrow);
-    final modelVersion = res.modelVersion ?? 'Forecast model';
+    final modelVersion = ForecastService.displayName(res.modelVersion);
 
     String todayValue;
     String todaySubtitle = '${today.month}/${today.day}';
@@ -236,12 +240,6 @@ class _ForecastScreenState extends State<ForecastScreen> {
             }
 
             if (snapshot.hasError && !snapshot.hasData) {
-              // Check if it's a forecast-related error (404) - those are handled in the main body
-              final errorMsg = snapshot.error.toString();
-              if (errorMsg.contains('404') || errorMsg.contains('forecast')) {
-                // Let the main body handle forecast-specific errors
-                return const SizedBox.shrink();
-              }
               return SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(24),
@@ -257,7 +255,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        snapshot.error.toString().replaceFirst('Exception: ', ''),
+                        friendlyError(snapshot.error),
                         textAlign: TextAlign.center,
                         style: TextStyle(color: Colors.red.shade700, fontSize: 13),
                       ),
@@ -274,7 +272,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
             }
 
             final res = snapshot.data;
-            if (res == null || (res.history.isEmpty && res.forecast.isEmpty)) {
+            if (res == null || res.forecast.isEmpty) {
               return SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(24),
@@ -288,6 +286,13 @@ class _ForecastScreenState extends State<ForecastScreen> {
                       const Text(
                         'No forecast yet',
                         style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        res == null || res.history.isEmpty
+                            ? 'No sales history found yet.'
+                            : '${res.history.length} days of sales history are ready. Run the forecast model to create predictions.',
+                        textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -334,9 +339,13 @@ class _ForecastScreenState extends State<ForecastScreen> {
               );
             }
 
-            final modelVersion = res.modelVersion ?? 'Forecast model';
-            final tomorrowForecast = res.forecast.isNotEmpty ? res.forecast.first.gallons : 0.0;
-            final sevenDayTotal = res.forecast.take(7).fold<double>(0.0, (sum, p) => sum + p.gallons);
+            final modelVersion = ForecastService.displayName(res.modelVersion);
+            final now = DateTime.now();
+            final today = DateTime(now.year, now.month, now.day);
+            final upcoming = res.forecast.where((p) => p.date.isAfter(today)).toList();
+            final next = upcoming.isNotEmpty ? upcoming.first : null;
+            final tomorrowForecast = next?.gallons ?? 0.0;
+            final sevenDayTotal = upcoming.take(7).fold<double>(0.0, (sum, p) => sum + p.gallons);
 
             return ListView(
               physics: const AlwaysScrollableScrollPhysics(),
@@ -423,19 +432,17 @@ class _ForecastScreenState extends State<ForecastScreen> {
                     Expanded(
                       child: _buildKpiCard(
                         title: "Tomorrow's Forecast",
-                        value: res.forecast.isNotEmpty ? '${tomorrowForecast.round()} gal' : 'N/A',
-                        subtitle: res.forecast.isNotEmpty
-                            ? '${res.forecast.first.date.month}/${res.forecast.first.date.day}'
-                            : 'No data',
+                        value: next != null ? '${tomorrowForecast.round()} gal' : 'N/A',
+                        subtitle: next != null ? '${next.date.month}/${next.date.day}' : 'No upcoming forecast',
                         color: const Color(0xFF0284C7),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: _buildKpiCard(
-                        title: '7-Day Total',
+                        title: 'Next 7 Days',
                         value: '${sevenDayTotal.round()} gal',
-                        subtitle: '${res.forecast.length} forecast days',
+                        subtitle: '${upcoming.length} upcoming forecast days',
                         color: const Color(0xFF16A34A),
                       ),
                     ),
@@ -538,13 +545,13 @@ class _ForecastScreenState extends State<ForecastScreen> {
                     child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                   )
                       : const Icon(Icons.refresh),
-                  label: Text(_isGenerating ? 'Running forecast model on server...' : 'Run new forecast'),
+                  label: Text(_isGenerating ? 'Running forecast model on server (can take minutes)...' : 'Run new forecast'),
                 ),
 
                 const SizedBox(height: 20),
 
                 // Detailed Forecast Breakdown
-                if (res.forecast.isNotEmpty) ...[
+                if (upcoming.isNotEmpty) ...[
                   Text(
                     'Upcoming Forecast Days',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
@@ -555,10 +562,10 @@ class _ForecastScreenState extends State<ForecastScreen> {
                     child: ListView.separated(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
-                      itemCount: res.forecast.length,
+                      itemCount: upcoming.length,
                       separatorBuilder: (_, __) => const Divider(height: 1),
                       itemBuilder: (context, index) {
-                        final item = res.forecast[index];
+                        final item = upcoming[index];
                         final dateStr = '${item.date.year}-${item.date.month.toString().padLeft(2, '0')}-${item.date.day.toString().padLeft(2, '0')}';
                         final isAboveTarget = item.gallons >= kDailyTargetGal;
 

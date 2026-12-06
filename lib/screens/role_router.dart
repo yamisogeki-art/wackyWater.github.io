@@ -20,7 +20,7 @@ class RoleRouter extends StatefulWidget {
 }
 
 class _RoleRouterState extends State<RoleRouter> {
-  late final Future<String?> _roleFuture;
+  late Future<String?> _roleFuture;
 
   @override
   void initState() {
@@ -34,9 +34,11 @@ class _RoleRouterState extends State<RoleRouter> {
 
     final response = await Supabase.instance.client
         .from('profiles')
-        .select('role')
+        .select('role, is_active')
         .eq('id', userId)
-        .single();
+        .maybeSingle();
+    if (response == null) return null;
+    if (response['is_active'] == false) return 'inactive';
 
     return response['role'] as String?;
   }
@@ -62,8 +64,15 @@ class _RoleRouterState extends State<RoleRouter> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text('Could not determine your account type.'),
+                  const SizedBox(height: 4),
+                  const Text('Check your internet connection and try again.',
+                      style: TextStyle(fontSize: 12, color: Colors.black54)),
                   const SizedBox(height: 12),
-                  ElevatedButton(
+                  FilledButton(
+                    onPressed: () => setState(() => _roleFuture = _fetchRole()),
+                    child: const Text('Retry'),
+                  ),
+                  TextButton(
                     onPressed: () => logoutWithConfirmation(context),
                     child: const Text('Back to login'),
                   ),
@@ -74,6 +83,29 @@ class _RoleRouterState extends State<RoleRouter> {
         }
 
         switch (snapshot.data) {
+          case 'inactive':
+            return Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.block, size: 48, color: Colors.redAccent),
+                      const SizedBox(height: 12),
+                      const Text('This account has been deactivated.', textAlign: TextAlign.center),
+                      const SizedBox(height: 4),
+                      const Text('Please contact the station.', style: TextStyle(color: Colors.black54)),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: () => Supabase.instance.client.auth.signOut(),
+                        child: const Text('Back to login'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
           case 'driver':
             return Theme(data: AppTheme.driverTheme, child: const DriverHomeScreen());
           case 'customer':
@@ -81,8 +113,8 @@ class _RoleRouterState extends State<RoleRouter> {
           case 'admin':
             return Theme(data: AppTheme.adminTheme, child: const AdminHomeScreen());
           default:
-            // Unknown role value in the DB - don't silently default
-            // to customer, that could expose the wrong screen tree.
+          // Unknown role value in the DB - don't silently default
+          // to customer, that could expose the wrong screen tree.
             return const Scaffold(
               body: Center(child: Text('Unrecognized account role.')),
             );

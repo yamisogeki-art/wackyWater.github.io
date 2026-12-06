@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../widgets/announcement_style.dart';
+
 /// Admin: write announcements that every customer sees in the app
 /// (delays, no delivery today, emergencies, general notices).
 class AdminAnnouncementsScreen extends StatefulWidget {
@@ -166,36 +168,6 @@ class _AdminAnnouncementsScreenState extends State<AdminAnnouncementsScreen> {
       },
       ),
     );
-  }
-}
-
-/// Colours and icons shared by the admin list and the customer banner.
-({Color color, IconData icon, String label}) announcementStyle(String kind) {
-  switch (kind) {
-    case 'delay':
-      return (
-      color: Colors.orange.shade800,
-      icon: Icons.schedule,
-      label: 'Delivery delay'
-      );
-    case 'no_delivery':
-      return (
-      color: Colors.red.shade700,
-      icon: Icons.block,
-      label: 'No delivery'
-      );
-    case 'emergency':
-      return (
-      color: Colors.red.shade700,
-      icon: Icons.warning_amber_rounded,
-      label: 'Emergency'
-      );
-    default:
-      return (
-      color: Colors.blue.shade700,
-      icon: Icons.info_outline,
-      label: 'Notice'
-      );
   }
 }
 

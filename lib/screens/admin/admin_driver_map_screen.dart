@@ -3,7 +3,8 @@ import 'admin_drawer.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../widgets/confirm_logout.dart';
+import '../../constants/ops_config.dart';
+import '../../widgets/logout_confirm.dart';
 import '../../theme/app_colors.dart';
 
 /// MotoGuard-style live tracking, applied to delivery operations: every
@@ -20,10 +21,11 @@ class _AdminDriverMapScreenState extends State<AdminDriverMapScreen> {
   late final Stream<List<Map<String, dynamic>>> _driverLocationsStream;
   late final Stream<List<Map<String, dynamic>>> _inTransitStream;
 
-  static const LatLng _defaultCenter = LatLng(7.6800, 122.4800); // Zamboanga Sibugay area (Tungawan, RT Lim, Ipil)
+  static const LatLng _defaultCenter = LatLng(7.5995716, 122.4237811); // Zamboanga Sibugay area (Tungawan, RT Lim, Ipil)
 
   List<Map<String, dynamic>> _drivers = [];
   final Map<dynamic, Map<String, dynamic>> _addressCache = {};
+  final Set<dynamic> _addressRequested = {};
 
   @override
   void initState() {
@@ -31,9 +33,11 @@ class _AdminDriverMapScreenState extends State<AdminDriverMapScreen> {
     _driverLocationsStream = Supabase.instance.client
         .from('driver_locations')
         .stream(primaryKey: ['driver_id']);
+    // Only in-transit orders, so the whole orders table is not streamed.
     _inTransitStream = Supabase.instance.client
         .from('delivery_requests')
-        .stream(primaryKey: ['id']);
+        .stream(primaryKey: ['id'])
+        .eq('status', 'in_transit');
     _loadDrivers();
   }
 
@@ -53,12 +57,23 @@ class _AdminDriverMapScreenState extends State<AdminDriverMapScreen> {
   }
 
   Future<void> _ensureAddressesLoaded(List<dynamic> addressIds) async {
-    final missing = addressIds.where((id) => id != null && !_addressCache.containsKey(id)).toSet().toList();
+    // _addressRequested stops the same lookup being sent on every rebuild.
+    final missing = addressIds
+        .where((id) => id != null && !_addressCache.containsKey(id) && !_addressRequested.contains(id))
+        .toSet()
+        .toList();
     if (missing.isEmpty) return;
-    final rows = await Supabase.instance.client
-        .from('customer_addresses')
-        .select('id, label, area, latitude, longitude')
-        .inFilter('id', missing);
+    _addressRequested.addAll(missing);
+    final List rows;
+    try {
+      rows = await Supabase.instance.client
+          .from('customer_addresses')
+          .select('id, label, area, latitude, longitude')
+          .inFilter('id', missing);
+    } catch (_) {
+      _addressRequested.removeAll(missing); // try again on the next update
+      return;
+    }
     if (mounted) {
       setState(() {
         for (final row in List<Map<String, dynamic>>.from(rows)) {
@@ -77,11 +92,7 @@ class _AdminDriverMapScreenState extends State<AdminDriverMapScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.logout),
-            onPressed: () async {
-              if (await confirmLogout(context)) {
-                await Supabase.instance.client.auth.signOut();
-              }
-            },
+            onPressed: () => logoutWithConfirmation(context),
           ),
         ],
       ),
@@ -99,14 +110,14 @@ class _AdminDriverMapScreenState extends State<AdminDriverMapScreen> {
               }
 
               final locations = locSnapshot.data ?? [];
-              final cutoff = DateTime.now().toUtc().subtract(const Duration(minutes: 5));
+              final cutoff = DateTime.now().toUtc().subtract(kDriverOnlineWindow);
               final activeDrivers = locations.where((row) {
                 final updatedAt = DateTime.tryParse(row['updated_at']?.toString() ?? '');
                 return updatedAt != null && updatedAt.isAfter(cutoff);
               }).toList();
 
               final inTransit = (orderSnapshot.data ?? [])
-                  .where((o) => o['status'] == 'in_transit' && o['driver_id'] != null)
+                  .where((o) => o['driver_id'] != null)
                   .toList();
 
               _ensureAddressesLoaded(inTransit.map((o) => o['address_id']).toList());
@@ -140,7 +151,7 @@ class _AdminDriverMapScreenState extends State<AdminDriverMapScreen> {
                                   LatLng((addr['latitude'] as num).toDouble(), (addr['longitude'] as num).toDouble()),
                                 ],
                                 strokeWidth: 3,
-                                color: AppColors.driverAccent.withOpacity(0.6),
+                                color: AppColors.driverAccent.withValues(alpha: 0.6),
                               );
                             })
                             .whereType<Polyline>()
@@ -168,7 +179,7 @@ class _AdminDriverMapScreenState extends State<AdminDriverMapScreen> {
                                     ),
                                     child: Text(_nameFor(driverId), style: const TextStyle(color: Colors.white, fontSize: 11)),
                                   ),
-                                  Icon(Icons.two_wheeler,
+                                  Icon(Icons.local_shipping,
                                       color: heading ? AppColors.driverAccent : Colors.grey, size: 30),
                                 ],
                               ),

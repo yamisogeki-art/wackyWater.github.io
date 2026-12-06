@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../widgets/confirm_logout.dart';
+
 
 import '../../services/driver_delivery_service.dart';
 import '../../services/driver_location_service.dart';
@@ -12,6 +12,10 @@ import 'driver_history_tab.dart';
 import 'driver_profile_tab.dart';
 import 'driver_route_screen.dart';
 import 'driver_transaction_records_tab.dart';
+import '../../widgets/logout_confirm.dart';
+import '../payments/damaged_gallons_screen.dart';
+import '../payments/driver_collections_screen.dart';
+import '../payments/walk_in_screen.dart';
 
 class DriverHomeScreen extends StatefulWidget {
   const DriverHomeScreen({super.key});
@@ -22,7 +26,7 @@ class DriverHomeScreen extends StatefulWidget {
 
 class _DriverHomeScreenState extends State<DriverHomeScreen> {
   int _currentIndex = 0;
-  final _locationService = DriverLocationService();
+  final _locationService = DriverLocationService.instance;
   final _stops = DriverStopsController();
   bool _isToggling = false;
 
@@ -68,6 +72,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     await Supabase.instance.client.auth.signOut();
   }
 
+  void _openPage(Widget page) {
+    Navigator.pop(context); // close the drawer
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  }
+
   Widget _drawer() {
     return Drawer(
       child: SafeArea(
@@ -95,6 +104,23 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                   onChanged: _isToggling ? null : _toggleOnline,
                 );
               },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.payments_outlined),
+              title: const Text('Collections', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Unpaid deliveries and cash to hand over'),
+              onTap: () => _openPage(const DriverCollectionsScreen()),
+            ),
+            ListTile(
+              leading: const Icon(Icons.storefront_outlined),
+              title: const Text('Walk-in / on-road sale', style: TextStyle(fontWeight: FontWeight.w600)),
+              onTap: () => _openPage(const WalkInScreen()),
+            ),
+            ListTile(
+              leading: const Icon(Icons.report_problem_outlined),
+              title: const Text('Damaged gallons', style: TextStyle(fontWeight: FontWeight.w600)),
+              onTap: () => _openPage(const DamagedGallonsScreen()),
             ),
             const Divider(),
             ListTile(
@@ -160,7 +186,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   Widget _summaryCard() {
     final activeStops = _stops.stops
-        .where((s) => s.status.toLowerCase() != 'canceled' && s.status.toLowerCase() != 'cancelled')
         .toList();
     final total = _stops.totalStops;
     final completed = _stops.completedToday;
@@ -207,7 +232,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   Widget _deliveriesList() {
     final stops = _stops.stops
-        .where((s) => s.status.toLowerCase() != 'canceled' && s.status.toLowerCase() != 'cancelled')
         .toList();
     final now = DateTime.now();
     final dateStr = '${now.month}/${now.day}/${now.year}';
@@ -306,17 +330,17 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
-                                color: stops[i].status.toLowerCase() == 'in_transit'
+                                color: stops[i].isInTransit
                                     ? const Color(0xFFE0F2FE)
                                     : const Color(0xFFFEF3C7),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
-                                stops[i].status.toLowerCase() == 'in_transit' ? 'IN TRANSIT' : 'ASSIGNED',
+                                stops[i].isInTransit ? 'IN TRANSIT' : 'ASSIGNED',
                                 style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.bold,
-                                  color: stops[i].status.toLowerCase() == 'in_transit'
+                                  color: stops[i].isInTransit
                                       ? const Color(0xFF0369A1)
                                       : const Color(0xFFB45309),
                                 ),
@@ -373,7 +397,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     if (_stops.loading) return const Center(child: CircularProgressIndicator());
 
     final activeStops = _stops.stops
-        .where((s) => s.status.toLowerCase() != 'canceled' && s.status.toLowerCase() != 'cancelled')
         .toList();
 
     return Scaffold(

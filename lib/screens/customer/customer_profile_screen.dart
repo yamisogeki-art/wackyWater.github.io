@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/language_service.dart';
-import '../../widgets/confirm_logout.dart';
+import '../../widgets/logout_confirm.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/validators.dart';
 import 'household_info_screen.dart';
 import 'saved_locations_screen.dart';
 import 'settings_screen.dart';
@@ -35,11 +36,9 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     }
     Map<String, dynamic>? row;
     try {
-      row = await Supabase.instance.client.from('profiles').select('full_name, phone').eq('id', userId).single();
-    } catch (_) {
-      try {
-        row = await Supabase.instance.client.from('profiles').select('full_name').eq('id', userId).single();
-      } catch (_) {}
+      row = await Supabase.instance.client.from('profiles').select('full_name, phone').eq('id', userId).maybeSingle();
+    } catch (e) {
+      debugPrint('Could not load profile: $e');
     }
     if (!mounted) return;
     setState(() {
@@ -70,10 +69,15 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     controller.dispose();
     if (value == null) return;
 
-    final phoneVal = value.isEmpty ? null : value;
+    final phoneErr = InputValidators.optionalPhone(value);
+    if (phoneErr != null) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(phoneErr)));
+      return;
+    }
+    final phoneVal = value.isEmpty ? null : value.replaceAll(RegExp(r'[\s-]'), '');
 
     try {
-      await Supabase.instance.client.rpc('set_my_phone', params: {'p_phone': phoneVal});
+      await Supabase.instance.client.rpc('update_my_profile', params: {'p_phone': phoneVal ?? ''});
       if (mounted) {
         setState(() => _phone = phoneVal);
         ScaffoldMessenger.of(context).showSnackBar(
@@ -83,7 +87,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not save contact number: $e')),
+          SnackBar(content: Text('Could not save contact number: ${friendlyError(e)}')),
         );
       }
     }
@@ -159,9 +163,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                 const SizedBox(height: 24),
                 OutlinedButton.icon(
                   onPressed: () async {
-                    if (await confirmLogout(context)) {
-                      await Supabase.instance.client.auth.signOut();
-                    }
+                    await logoutWithConfirmation(context);
                   },
                   icon: const Icon(Icons.logout),
                   label: const Text('LOGOUT'),

@@ -67,7 +67,8 @@ class _EmergencySheetState extends State<_EmergencySheet> {
     if (_includeLocation) {
       try {
         final enabled = await Geolocator.isLocationServiceEnabled();
-        final perm = await Geolocator.checkPermission();
+        var perm = await Geolocator.checkPermission();
+        if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
         if (enabled && (perm == LocationPermission.always || perm == LocationPermission.whileInUse)) {
           final pos = await Geolocator.getCurrentPosition(
             locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
@@ -80,11 +81,12 @@ class _EmergencySheetState extends State<_EmergencySheet> {
       }
     }
 
-    final raw = widget.deliveryRequestId;
-    final requestId = raw is int ? raw : int.tryParse('${raw ?? ''}');
+    // Pass the order id as-is (works whether ids are numbers or uuids).
+    final requestId = widget.deliveryRequestId;
 
     try {
       await Supabase.instance.client.from('emergency_reports').insert({
+        'driver_id': Supabase.instance.client.auth.currentUser?.id,
         'category': _category,
         'message': text,
         'delivery_request_id': requestId,
@@ -94,7 +96,8 @@ class _EmergencySheetState extends State<_EmergencySheet> {
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Could not send the report. Check your connection and try again.');
+        setState(() => _error = 'Could not send the report. Check your connection and try again. '
+            'If it is urgent, call the station directly.');
       }
     } finally {
       if (mounted) setState(() => _sending = false);
