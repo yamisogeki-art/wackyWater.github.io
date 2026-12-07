@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-
+import '../../services/app_update_service.dart';
 import '../../services/driver_delivery_service.dart';
 import '../../services/driver_location_service.dart';
 import '../../theme/app_colors.dart';
@@ -34,6 +34,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   void initState() {
     super.initState();
     _stops.start();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppUpdateService.instance.checkOnStartup(context);
+    });
   }
 
   @override

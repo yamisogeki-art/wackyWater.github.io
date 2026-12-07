@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -82,7 +82,8 @@ def main():
     ap.add_argument("--models", nargs="*", default=MODELS, choices=MODELS, help="which models to train")
     ap.add_argument("--primary", default="lstm", choices=MODELS,
                     help="model whose numbers feed the Dashboard and Delivery Schedule (default lstm; falls back to the best that ran). The Forecast screen shows all 5 models equally.")
-    ap.add_argument("--test-days", type=int, default=60, help="days held out for the backtest")
+    ap.add_argument("--test-start", default=wf.TEST_START,
+                    help="first test day (YYYY-MM-DD); every model is tested from here to the last finished day")
     ap.add_argument("--horizon", type=int, default=30, help="days to forecast after today (30 = full month)")
     ap.add_argument("--no-weather", action="store_true", help="skip the Open-Meteo weather download")
     ap.add_argument("--no-app-tables", action="store_true", help="do not also write forecasts/model_metrics")
@@ -96,20 +97,22 @@ def main():
         raise SystemExit("Set $env:SUPABASE_URL and $env:SUPABASE_SERVICE_KEY, or pass --csv.")
 
     daily = load_daily(args, url, key)
+    daily = daily[daily.index < wf.local_today()]       # today is still in progress: finished days only
     series, observed = wf.to_continuous(daily)
     if len(series) < wf.LSTM_WINDOW + 30:
         raise SystemExit(f"Need at least {wf.LSTM_WINDOW + 30} days of sales, got {len(series)}.")
 
-    today = pd.Timestamp(date.today())
+    today = wf.local_today()
     last = series.index[-1]
     future_start = last + pd.Timedelta(days=1)
     horizon = max(args.horizon, (today - last).days + args.horizon)   # always reaches past today
-    n_test = min(args.test_days, len(series) - wf.LSTM_WINDOW - 7)
-    test_dates = list(series.index[-n_test:])
+    test_dates = wf.test_window(series, args.test_start)
+    n_test = len(test_dates)
     wf.init_exog(series.index[0], future_start + pd.Timedelta(days=horizon + 30), use_weather=not args.no_weather)
 
     print(f"{int(observed.sum())} days with sales, {series.index[0].date()} -> {last.date()}")
-    print(f"backtest {test_dates[0].date()} -> {test_dates[-1].date()} ({n_test} days), "
+    wf.report_low_days(series, observed, test_dates)
+    print(f"test {test_dates[0].date()} -> {test_dates[-1].date()} ({n_test} days), "
           f"forecast {future_start.date()} -> {(future_start + pd.Timedelta(days=horizon - 1)).date()}\n")
 
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -122,7 +125,7 @@ def main():
             else:
                 back, live = run_model(name, series, observed, test_dates, future_start, horizon)
         except Exception as e:                       # e.g. tensorflow / statsmodels not installed
-            print(f"{name:9s} skipped: {e}")
+            print(f"{name:9s} SKIPPED: {wf.skip_reason(e)}")
             continue
         mask = observed.loc[back.index]
         m = wf.metrics(series.loc[back.index][mask], back[mask])
@@ -169,13 +172,14 @@ def main():
         print(f"\ndry run: wrote CSVs to {args.out}/")
         return
 
-    wf.post(url, key, "forecast_history", history_rows, "target_date,model", False)
+    wf.post_forecasts(url, key, "forecast_history", history_rows, "target_date", "target_date,model")
     wf.post(url, key, "forecast_runs", run_rows, None, False)
     print(f"\nsaved {len(history_rows)} forecast_history rows and {len(run_rows)} forecast_runs rows")
     if not args.no_app_tables:
-        wf.post(url, key, "forecasts", app_rows, "forecast_date,model_version", False)
+        wf.post_forecasts(url, key, "forecasts", app_rows, "forecast_date", "forecast_date,model_version")
         wf.post(url, key, "model_metrics", metric_rows, "run_at,model_version,scope", False)
         print("saved forecasts + model_metrics (used by the app's other screens)")
+        wf.check_saved_forecasts(url, key, MODELS)
 
 
 if __name__ == "__main__":

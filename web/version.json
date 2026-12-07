@@ -1,0 +1,14 @@
+{
+  "version": "1.4.0+18",
+  "version_code": 18,
+  "version_name": "1.4.0",
+  "download_url": "https://yamisogeki-art.github.io/wackyWater.github.io/app-release.apk",
+  "release_notes": [
+    "Added 5 demand forecasting models (LSTM, LightGBM, XGBoost, ARIMA, Linear Regression)",
+    "Added multilingual translations (English, Tagalog, Bisaya)",
+    "Added real-time admin notification alerts and bell",
+    "Added walk-in sales confirmation and barangay filters",
+    "Enabled over-the-air automatic in-app updates"
+  ],
+  "mandatory": false
+}

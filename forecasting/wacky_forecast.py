@@ -53,7 +53,6 @@ A_WINDOW = 28             # per-barangay models: days of history
 A_HORIZON = 14            # per-barangay models: days ahead (direct multi-step)
 SEED = 42
 TOTAL_H = 30             # daily-total direct model: days ahead (covers tomorrow, weeks 1-4, next 30 days)
-HORIZON_TEST_DAYS = 90   # hold-out length for the per-horizon backtest
 
 # Exogenous features (holidays + weather). Filled by init_exog(); empty = models run without them.
 EXOG: pd.DataFrame | None = None
@@ -69,6 +68,15 @@ EXTRA_HOLIDAYS: list[str] = []
 # Delivery rules: daily target of 300 gal, no fill-up ceiling
 TARGET = 300.0
 STALE_DAYS, TIER1_MIN_ORDERS, FORECAST_DAYS = 3, 3, 3
+
+
+def local_today() -> pd.Timestamp:
+    """Today in the Philippines. Render runs in UTC (8 hours behind), so date.today() is wrong there."""
+    try:
+        from zoneinfo import ZoneInfo
+        return pd.Timestamp(datetime.now(ZoneInfo("Asia/Manila")).date())
+    except Exception:                                   # no tz database: UTC + 8 h
+        return pd.Timestamp((datetime.now(timezone.utc) + pd.Timedelta(hours=8)).date())
 
 
 def normalize_supabase_url(raw_url: str) -> str:
@@ -153,6 +161,38 @@ def load_from_supabase(url: str, key: str):
     return _frame_to_series(df)
 
 
+def skip_reason(e: Exception) -> str:
+    """Plain explanation + fix for a model that could not run."""
+    msg = str(e)
+    for pkg, hint in (("tensorflow", "pip install tensorflow"), ("keras", "pip install tensorflow"),
+                      ("statsmodels", "pip install statsmodels"), ("xgboost", "pip install xgboost"),
+                      ("lightgbm", "pip install lightgbm")):
+        if pkg in msg.lower():
+            return f"{msg}  ->  fix: {hint}"
+    return msg
+
+
+def check_saved_forecasts(url: str, key: str, models) -> None:
+    """Read the forecasts table back and print how many future days each model has."""
+    tomorrow = (local_today() + pd.Timedelta(days=1)).date()
+    try:
+        rows = _rest_get(f"{url}/rest/v1/forecasts", key,
+                         {"select": "model_version,forecast_date", "forecast_date": f"gte.{tomorrow}"})
+    except Exception as e:
+        print(f"check: could not read forecasts back ({e})")
+        return
+    df = pd.DataFrame(rows)
+    print(f"\ncheck: forecasts saved in Supabase from {tomorrow} (the app needs 7+ days per model)")
+    for m in models:
+        part = df[df["model_version"] == m] if not df.empty else df
+        if part.empty:
+            print(f"  {m:9s} NONE  <- this tab will be empty in the app")
+        else:
+            n = part["forecast_date"].nunique()
+            flag = "" if n >= 7 else "  <- fewer than 7 days: re-run with the latest script"
+            print(f"  {m:9s} {n:3d} days  ({part['forecast_date'].min()} -> {part['forecast_date'].max()}){flag}")
+
+
 def to_continuous(daily: pd.Series) -> tuple[pd.Series, pd.Series]:
     idx = pd.date_range(daily.index.min(), daily.index.max(), freq="D")
     observed = pd.Series(idx.isin(daily.index), index=idx)
@@ -232,7 +272,7 @@ def fetch_weather(start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
     """Daily max temperature (C) and rainfall (mm) from Open-Meteo (free, no key): archive for past days,
     forecast API for the last few days and up to ~15 days ahead."""
     import requests
-    today = pd.Timestamp.today().normalize()
+    today = local_today()
 
     def get(base, s, e):
         r = requests.get(base, params={
@@ -612,35 +652,6 @@ def _area_fit(name, train, test, n_area):
     return area_lstm(train, test, n_area) if name == "lstm" else area_lgb(train, test)
 
 
-def area_score(y: np.ndarray, p: np.ndarray, n_area: int, mask: np.ndarray | None = None) -> dict:
-    h = y.shape[1]
-    yt, pt = (a.reshape(-1, n_area, h).sum(1) for a in (y, p))
-    m = np.ones_like(y, dtype=bool) if mask is None else mask      # skip days with no logs at all
-    e, yc = (p - y)[m], y[m]
-    return {"MAE": np.abs(e).mean(), "RMSE": np.sqrt((e ** 2).mean()),
-            "WAPE%": np.abs(e).sum() / max(yc.sum(), 1e-9) * 100,
-            "TotalMAE": np.abs(pt - yt).mean(),
-            "TotalWAPE%": np.abs(pt - yt).sum() / max(yt.sum(), 1e-9) * 100}
-
-
-def area_backtest(panel: pd.DataFrame, test_days: int, models: list[str]) -> dict:
-    T, B = panel.shape
-    ts = T - test_days
-    train = make_samples(panel, range(A_WINDOW - 1, ts - A_HORIZON))
-    test = make_samples(panel, range(ts - 1, T - A_HORIZON, A_HORIZON))
-    print(f"per-barangay backtest {panel.index[ts].date()} -> {panel.index[-1].date()}  "
-          f"({B} barangays, {len(train['y'])} train / {len(test['y'])} test samples)")
-    res = {"naive (7d mean)": area_score(
-        test["y"], np.repeat(test["win"][:, -7:].mean(1, keepdims=True), A_HORIZON, 1), B, test["ymask"])}
-    for name in models:
-        try:
-            res[name] = area_score(test["y"], _area_fit(name, train, test, B), B, test["ymask"])
-        except Exception as ex:
-            print(f"  ! {name} per-barangay backtest failed: {ex}")
-    print(pd.DataFrame(res).T.round(2).to_string())
-    return res
-
-
 def area_forecast(panel: pd.DataFrame, models: list[str]) -> dict[str, pd.DataFrame]:
     """{model: DataFrame(index=forecast_date, columns=area)}"""
     T, B = panel.shape
@@ -658,7 +669,7 @@ def area_forecast(panel: pd.DataFrame, models: list[str]) -> dict[str, pd.DataFr
 
 
 # --------------------------------------------------------------------------
-# NEW: per-horizon accuracy + weekly / monthly totals (daily-total series)
+# Weekly / monthly totals (daily-total series)
 # --------------------------------------------------------------------------
 PERIODS = [  # (label, start_idx, end_idx, kind)  idx are 0-based days after the last logged day
     ("tomorrow", 0, 1, "tomorrow"),
@@ -668,89 +679,6 @@ PERIODS = [  # (label, start_idx, end_idx, kind)  idx are 0-based days after the
     ("week_4", 21, 28, "week"),
     ("next_30d", 0, TOTAL_H, "month"),
 ]
-EVAL_BUCKETS = [  # (label, start, end, "cell" = every day separately | "sum" = total of the window)
-    ("Tomorrow (day 1)", 0, 1, "sum"),
-    ("Daily, days 1-7", 0, 7, "cell"),
-    ("Daily, days 8-30", 7, TOTAL_H, "cell"),
-    ("Week 1 total", 0, 7, "sum"),
-    ("Week 2 total", 7, 14, "sum"),
-    ("Next 30 days total", 0, TOTAL_H, "sum"),
-]
-
-
-def _bucket_metrics(Y, P, a, b, how, M=None):
-    if how == "sum":                      # totals keep interpolated days (they are estimates, not zeros)
-        act, pred = Y[:, a:b].sum(1), P[:, a:b].sum(1)
-    else:                                 # single days: score only days that were really logged
-        keep = np.ones_like(Y[:, a:b], dtype=bool) if M is None else M[:, a:b]
-        act, pred = Y[:, a:b][keep], P[:, a:b][keep]
-    e = pred - act
-    tot = max(act.sum(), 1e-9)
-    return {"MAE": np.abs(e).mean(), "WAPE%": np.abs(e).sum() / tot * 100,
-            "Bias%": e.sum() / tot * 100, "n": len(act)}
-
-
-def horizon_backtest(total: pd.Series, test_days: int, models: list[str], observed: pd.Series | None = None):
-    """Rolling-origin backtest of a DIRECT multi-horizon model on the daily total.
-    Returns (metrics {model: {bucket: metrics}}, ranges {model: {kind: (q10, q90)}})."""
-    panel = total.to_frame("total")
-    if observed is not None:
-        panel.attrs["obs"] = np.asarray(observed.values, dtype=bool)
-    T, H = len(panel), TOTAL_H
-    ts = T - test_days
-    if ts - H < A_WINDOW + 30:
-        print("per-horizon backtest: not enough history, skipped.")
-        return None
-    train = make_samples(panel, range(A_WINDOW - 1, ts - H), h=H)
-    test = make_samples(panel, range(ts - 1, T - H), h=H)       # one origin per day, windows overlap
-    Y, M = test["y"], test["ymask"]
-    preds = {"naive (7d mean)": np.repeat(test["win"][:, -7:].mean(1, keepdims=True), H, 1)}
-    for name in models:
-        try:
-            preds[name] = _area_fit(name, train, test, 1)
-        except Exception as ex:
-            print(f"  ! {name} per-horizon backtest failed: {ex}")
-    res = {m: {lbl: _bucket_metrics(Y, P, a, b, how, M) for lbl, a, b, how in EVAL_BUCKETS}
-           for m, P in preds.items()}
-
-    ranges = {}
-    for m, P in preds.items():
-        if m.startswith("naive"):
-            continue
-        r = {}
-        for kind, wins in (("tomorrow", [(0, 1)]), ("week", [(0, 7), (7, 14)]), ("month", [(0, H)])):
-            ratio = np.concatenate([Y[:, a:b].sum(1)[P[:, a:b].sum(1) > 0] /
-                                    P[:, a:b].sum(1)[P[:, a:b].sum(1) > 0] for a, b in wins])
-            r[kind] = (float(np.quantile(ratio, 0.1)), float(np.quantile(ratio, 0.9))) if len(ratio) else (1.0, 1.0)
-        ranges[m] = r
-
-    print(f"per-horizon backtest {panel.index[ts].date()} -> {panel.index[-1].date()}  "
-          f"({len(Y)} forecast origins, {len(train['y'])} training origins)")
-    for metric in ("WAPE%", "MAE", "Bias%"):
-        tbl = pd.DataFrame({m: {lbl: v[metric] for lbl, v in d.items()} for m, d in res.items()})
-        note = "> 0 over-forecast, < 0 under-forecast" if metric == "Bias%" else "lower is better"
-        print(f"\n{metric}  ({note})")
-        print(tbl.round(1).to_string())
-    print("note: windows overlap, so the week/month rows rest on only a few independent periods.")
-    return res, ranges
-
-
-def period_forecast(total: pd.Series, models: list[str]) -> dict[str, pd.Series]:
-    """Direct forecast of the next TOTAL_H days from the last logged day. {model: Series(date -> gallons)}"""
-    panel = total.to_frame("total")
-    T, H = len(panel), TOTAL_H
-    train = make_samples(panel, range(A_WINDOW - 1, T - H), h=H)
-    cur = make_samples(panel, [T - 1], with_target=False, h=H)
-    days = pd.date_range(panel.index[-1] + pd.Timedelta(days=1), periods=H, freq="D")
-    out = {}
-    for name in models:
-        try:
-            out[name] = pd.Series(_area_fit(name, train, cur, 1)[0], index=days)
-        except Exception as ex:
-            print(f"  ! {name} period forecast failed: {ex}")
-    return out
-
-
 def build_summaries(pf: dict, ranges: dict, primary: str, run_date, now_iso: str,
                     known: pd.Series | None = None) -> list[dict]:
     """known = requested gallons already placed for future dates; a forecast is never below them."""
@@ -840,13 +768,44 @@ def build_delivery_schedule(demand: pd.DataFrame, last_delivery: dict, forecast:
 # --------------------------------------------------------------------------
 # Metrics & Supabase writer
 # --------------------------------------------------------------------------
+MAPE_MIN_SHARE = 0.3   # MAPE only counts days with at least 30% of a normal (median) day's gallons
+
+
 def metrics(actual: pd.Series, pred: pd.Series) -> dict:
+    """MAPE divides each error by that day's gallons, so one day with 5 gal sold and 200 forecast
+    counts as a 3900% error and swamps the average. MAPE therefore skips very low days
+    (< 30% of the median day: closed / half days, unlogged days). WAPE, MAE and RMSE use every day."""
     e = actual - pred
-    nz = actual > 0
-    mape = float((np.abs(e[nz]) / actual[nz]).mean() * 100) if nz.any() else 0.0
+    floor = MAPE_MIN_SHARE * float(actual[actual > 0].median()) if (actual > 0).any() else 0.0
+    ok = actual >= max(floor, 1e-9)
+    mape = float((np.abs(e[ok]) / actual[ok]).mean() * 100) if ok.any() else 0.0
     return {"mae": float(np.abs(e).mean()), "rmse": float(np.sqrt((e ** 2).mean())),
             "mape": mape, "wape": float(np.abs(e).sum() / max(actual.sum(), 1e-9) * 100),
-            "n": int(len(actual))}
+            "n": int(len(actual)), "mape_skipped": int((~ok).sum())}
+
+
+TEST_START = "2026-11-03"   # every model is tested on the same days: this date -> the last finished day
+
+
+def test_window(series: pd.Series, start: str = TEST_START) -> list:
+    """Test days = start -> last day. Models train on the days before start, then retrain on everything."""
+    s = pd.Timestamp(start)
+    dates = [d for d in series.index if d >= s]
+    if len(dates) < 7 or series.index.get_loc(dates[0]) < LSTM_WINDOW + 28:
+        raise SystemExit(f"Test start {start} leaves too little data: need 7+ test days and "
+                         f"{LSTM_WINDOW + 28}+ training days before it.")
+    return dates
+
+
+def report_low_days(series: pd.Series, observed: pd.Series, test_dates: list) -> None:
+    """Show the very low days in the test window: they are what pushed MAPE above 100% before."""
+    t = series.loc[test_dates][observed.loc[test_dates]]
+    floor = MAPE_MIN_SHARE * float(t[t > 0].median()) if (t > 0).any() else 0.0
+    low = t[t < floor]
+    if len(low):
+        print(f"{len(low)} test day(s) below {floor:.0f} gal (30% of a normal day), left out of MAPE only: "
+              + ", ".join(f"{d.date()} {v:.0f}" for d, v in low.items()))
+        print("  -> check these days in the app: closed, half day, or sales not logged?")
 
 
 def post(url: str, key: str, table: str, rows: list[dict], on_conflict: str | None, ignore_duplicates: bool):
@@ -865,13 +824,34 @@ def post(url: str, key: str, table: str, rows: list[dict], on_conflict: str | No
             raise RuntimeError(f"{table}: {r.status_code} {r.text}")
 
 
+def post_forecasts(url: str, key: str, table: str, rows: list[dict], date_field: str, on_conflict: str) -> None:
+    """Save forecasts without rewriting history.
+    Days after today: replaced by the newest run (latest information).
+    Today and earlier: inserted only if no forecast exists yet. A day that has started keeps the
+    forecast that was made BEFORE it, so 'stored forecast vs. actual' in the app stays honest
+    even when sales logging is a few days behind."""
+    cut = str(local_today().date())
+    future = [r for r in rows if r[date_field] > cut]
+    started = [r for r in rows if r[date_field] <= cut]
+    post(url, key, table, future, on_conflict, False)
+    post(url, key, table, started, on_conflict, True)
+
+
+def history_rows_from(forecast_rows: list[dict], made_on: str) -> list[dict]:
+    """forecasts rows -> forecast_history rows (the table the Forecast History card compares with sales)."""
+    return [{"target_date": r["forecast_date"], "model": r["model_version"],
+             "predicted_gallons": max(0.0, r["predicted_gallons"]), "made_on": made_on,
+             "created_at": r["created_at"]} for r in forecast_rows]
+
+
 # --------------------------------------------------------------------------
 # CLI entry point
 # --------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", help="read a CSV (log_date,gallons,area[,channel]) instead of Supabase")
-    ap.add_argument("--test-days", type=int, default=60)
+    ap.add_argument("--test-start", default=TEST_START,
+                    help="first test day (YYYY-MM-DD); every model is tested from here to the last finished day")
     ap.add_argument("--primary", choices=["lstm", "lightgbm", "xgboost", "arima", "linear"], default="lstm")
     ap.add_argument("--dry-run", action="store_true", help="write CSVs instead of posting to Supabase")
     ap.add_argument("--out", default="forecast_output")
@@ -894,8 +874,12 @@ def main():
             raise SystemExit("Set SUPABASE_URL and SUPABASE_SERVICE_KEY, or pass --csv.")
         daily, by_barangay, delivered_by = load_from_supabase(url, key)
 
+    today = local_today()
+    # Today is still in progress: its partial sales would look like a very low day and drag every
+    # forecast down. Train only on finished days.
+    daily = daily[daily.index < today]
+    by_barangay = {a: s[s.index < today] for a, s in by_barangay.items() if (s.index < today).any()}
     delivered_daily = daily
-    today = pd.Timestamp(date.today())
     req_daily = None
     try:
         if args.requested_csv or (not args.csv and url and key):
@@ -926,11 +910,13 @@ def main():
         print(f"{n_gap} day(s) in the range have no logs at all: interpolated for features, "
               f"excluded from daily scoring.")
     known = req_daily[req_daily.index > last] if req_daily is not None else None
-    n_test = min(args.test_days, max(1, len(series) - LSTM_WINDOW - 1))
-    test_dates = list(series.index[-n_test:])
+    test_dates = test_window(series, args.test_start)
 
-    print(f"{len(daily)} logged days, {series.index[0].date()} -> {last.date()}, "
-          f"backtest {test_dates[0].date()} -> {test_dates[-1].date()}, horizon {horizon}d")
+    print(f"{len(daily)} logged days, {series.index[0].date()} -> {last.date()}")
+    print(f"train {series.index[0].date()} -> {(test_dates[0] - pd.Timedelta(days=1)).date()}, "
+          f"test {test_dates[0].date()} -> {test_dates[-1].date()} ({len(test_dates)} days), "
+          f"then every model retrains on all days and forecasts {horizon}d")
+    report_low_days(series, observed, test_dates)
 
     # ---------------- daily total: 5 models ----------------
     runners = {
@@ -947,7 +933,7 @@ def main():
         try:
             back, live = fn()
         except Exception as e:                       # ImportError (tensorflow/xgboost) or fit failure
-            print(f"{name:9s} skipped ({e}).")
+            print(f"{name:9s} SKIPPED: {skip_reason(e)}")
             continue
         mask = observed.loc[back.index]
         m = metrics(series.loc[back.index][mask], back[mask])
@@ -978,42 +964,32 @@ def main():
     if daily_primary:
         print(f"model used for the Dashboard and Delivery Schedule: {daily_primary} (the Forecast screen shows all 5)")
 
-    # ---------------- per-horizon accuracy + weekly / monthly totals ----------------
+    # ---------------- weekly / monthly totals (from each model's daily forecast, no extra training) ----
     summary_rows: list[dict] = []
-    hb = horizon_backtest(series, max(args.test_days, HORIZON_TEST_DAYS), ["lstm", "lightgbm"], observed)
-    if hb:
-        res_h, ranges = hb
-        for model_name, buckets in res_h.items():
-            if model_name.startswith("naive"):
-                continue
-            for bucket, v in buckets.items():
-                metric_rows.append({"run_at": now_iso, "model_version": model_name, "scope": f"horizon: {bucket}",
-                                    "mae": round(float(v["MAE"]), 3), "rmse": None, "mape": None,
-                                    "wape": round(float(v["WAPE%"]), 3), "n": int(v["n"])})
-        prim_t = args.primary if args.primary in res_h else "lightgbm"
-        pf = period_forecast(series, ["lstm", "lightgbm"])
-        prim_t = prim_t if prim_t in pf else next(iter(pf), None)
-        summary_rows = build_summaries(pf, ranges, prim_t, last, now_iso, known)
-        show = pd.DataFrame([r for r in summary_rows if r["model_version"] == prim_t])
+    pf = {}
+    for name in runners:
+        rows = sorted((r for r in forecast_rows if r["model_version"] == name), key=lambda r: r["forecast_date"])
+        if not rows:                                                 # model was skipped
+            continue
+        s_m = pd.Series({pd.Timestamp(r["forecast_date"]): r["predicted_gallons"] for r in rows}, dtype=float)
+        s_m = s_m[s_m.index > today]                                 # "tomorrow" really is tomorrow
+        if len(s_m) >= TOTAL_H:
+            pf[name] = s_m.iloc[:TOTAL_H]
+    if pf:
+        summary_rows = build_summaries(pf, {}, daily_primary, today, now_iso, known)
+        show = pd.DataFrame([r for r in summary_rows if r["model_version"] == daily_primary])
         if not show.empty:
-            print(f"\nforecast totals from {last.date()} ({prim_t}, range = rough 80% interval):")
+            print(f"\nforecast totals ({daily_primary}):")
             print(show[["period", "start_date", "end_date", "predicted_gallons",
-                        "low_gallons", "high_gallons", "known_orders_gallons"]].to_string(index=False))
+                        "known_orders_gallons"]].to_string(index=False))
 
     # ---------------- per barangay ----------------
     area_rows: list[dict] = []
     area_primary = None
     if len(by_barangay) >= 2:
         panel = build_area_panel(by_barangay, observed)
-        if len(panel) >= A_WINDOW + A_HORIZON + args.test_days + 30:
-            res = area_backtest(panel, args.test_days, ["lstm", "lightgbm"])
-            for model_name, v in res.items():
-                if model_name.startswith("naive"):
-                    continue
-                metric_rows.append({"run_at": now_iso, "model_version": model_name, "scope": "per_barangay",
-                                    "mae": round(float(v["MAE"]), 3), "rmse": round(float(v["RMSE"]), 3),
-                                    "mape": None, "wape": round(float(v["WAPE%"]), 3), "n": None})
-            primary = args.primary if args.primary in res else "lightgbm"
+        if len(panel) >= A_WINDOW + A_HORIZON + 30:
+            primary = args.primary
             preds = area_forecast(panel, ["lstm", "lightgbm"])
             primary = primary if primary in preds else next(iter(preds), None)
             print(f"per-barangay primary model: {primary}")
@@ -1025,7 +1001,7 @@ def main():
                                           "is_primary": name == primary, "created_at": now_iso})
             area_primary = preds.get(primary)
         else:
-            print("per-barangay: not enough history for window + horizon + backtest, skipped.")
+            print("per-barangay: not enough history, skipped.")
     else:
         print("per-barangay: daily_sales has no usable 'area' values, skipped.")
 
@@ -1057,8 +1033,17 @@ def main():
         print(f"wrote CSVs to {args.out}/")
         return
 
-    post(url, key, "forecasts", forecast_rows, "forecast_date,model_version", False)
+    post_forecasts(url, key, "forecasts", forecast_rows, "forecast_date", "forecast_date,model_version")
+    check_saved_forecasts(url, key, list(runners))
     print("saved forecasts to Supabase")
+    # The app's Forecast History card reads forecast_history. Before, only train_forecast.py wrote it,
+    # so runs started from the app (this script) never added history, which is why ARIMA and Linear had none.
+    try:
+        post_forecasts(url, key, "forecast_history", history_rows_from(forecast_rows, str(last.date())),
+                       "target_date", "target_date,model")
+        print("saved forecast_history to Supabase")
+    except Exception as e:
+        print(f"forecast_history not saved ({e}). Run supabase/04_forecast_history.sql to create it.")
     if summary_rows:
         post(url, key, "forecast_summaries", summary_rows, "run_date,period,model_version", False)
         print("saved forecast_summaries to Supabase")

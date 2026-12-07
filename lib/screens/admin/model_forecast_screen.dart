@@ -7,19 +7,21 @@
 //   This screen reads:
 //     daily_sales_totals  actual gallons per day
 //     forecasts           stored daily forecasts, one row per (date, model)
-//     model_metrics       backtest scores of the last training run (+ 7-day baseline)
+//     model_metrics       test scores of the last training run (+ 7-day baseline)
 //     daily_sales         each barangay's share of the last 28 days of sales
 //   All 5 models are shown the same way; no model is marked as primary here.
-//   Weekly / 30-day totals and the barangay plan come from each model's own forecast.
+//   Every model forecasts 7 days: today + the next 6 (AHEAD in wacky_forecast.py).
+//   Test period: kTestStart -> the day before the last training (TEST_START in wacky_forecast.py).
 //   "Live" accuracy is computed here: stored forecast vs. the actual gallons.
+//   MAPE leaves out very low days (< 30% of a normal day), the same rule as the Python.
 
 import 'dart:math' as math;
 
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../constants/ops_config.dart';
+import '../../widgets/demand_chart.dart';
 import '../../services/forecast_service.dart' as svc;
 import '../../theme/app_colors.dart';
 import '../../utils/format.dart';
@@ -35,6 +37,16 @@ const int kHistoryRows = 14;
 
 /// Days of sales used to split a forecast across barangays.
 const int kAreaShareWindowDays = 28;
+
+/// Days each model forecasts: today + the next 6 (AHEAD in wacky_forecast.py).
+const int kAheadDays = 7;
+
+/// First test day (TEST_START in wacky_forecast.py). Models are tested from here to the day before training.
+final DateTime kTestStart = DateTime(2026, 11, 3);
+
+/// MAPE skips days below this share of a normal (median) day: one 5-gallon day would otherwise
+/// count as a several-hundred-percent error. Same rule as metrics() in wacky_forecast.py.
+const double kMapeMinShare = 0.3;
 
 const _green = Color(0xFF15803D);
 const _lineBlue = AppColors.deepOcean;
@@ -65,18 +77,18 @@ double? _num(dynamic v) => (v as num?)?.toDouble();
 enum ForecastModelType {
   lstm('lstm', 'LSTM',
       'Recurrent neural network that reads the last 14 days of gallons plus the weekday, '
-      'holidays and weather of the day being forecast.'),
+          'holidays and weather of the day being forecast.'),
   lightgbm('lightgbm', 'LightGBM',
       'Gradient-boosted trees on lagged gallons, rolling averages and calendar features. '
-      'Forecasts further ahead by feeding its own predictions back in.'),
+          'Forecasts further ahead by feeding its own predictions back in.'),
   xgboost('xgboost', 'XGBoost',
       'Gradient-boosted trees with the same features as LightGBM, used as a comparison model.'),
   arima('arima', 'ARIMA',
       'Seasonal ARIMA with a 7-day cycle. A classical statistical model that uses only the past '
-      'daily gallon totals.'),
+          'daily gallon totals.'),
   linear('linear', 'Linear Regression',
       'Linear regression on yesterday, last week, the 7- and 28-day averages and the weekday. '
-      'The simplest learned model.');
+          'The simplest learned model.');
 
   final String key;
   final String label;
@@ -100,22 +112,25 @@ class BacktestScore {
   const BacktestScore({this.mae, this.rmse, this.mape, this.wape, this.n, this.runAt});
 
   factory BacktestScore.fromRow(Map<String, dynamic> r) => BacktestScore(
-        mae: _num(r['mae']),
-        rmse: _num(r['rmse']),
-        mape: _num(r['mape']),
-        wape: _num(r['wape']),
-        n: (r['n'] as num?)?.toInt(),
-        runAt: DateTime.tryParse('${r['run_at']}')?.toLocal(),
-      );
+    mae: _num(r['mae']),
+    rmse: _num(r['rmse']),
+    mape: _num(r['mape']),
+    wape: _num(r['wape']),
+    n: (r['n'] as num?)?.toInt(),
+    runAt: DateTime.tryParse('${r['run_at']}')?.toLocal(),
+  );
 }
 
 class ModelForecastResult {
   final ForecastModelType model;
-  final List<ModelPoint> chartPoints; // last 14 days + next 7
+  final Map<DateTime, double> actuals; // finished days only
+  final Map<DateTime, double> pastForecasts; // stored forecasts for finished days
   final List<ModelPoint> history; // past days with forecast and actual, newest first
-  final Map<DateTime, double> upcoming; // tomorrow onward, this model only
+  final Map<DateTime, double> upcoming; // today .. today + 6, this model only
   final double? todayForecast, tomorrowForecast, sevenDayTotal;
-  final double? liveMae, liveRmse, liveMape;
+  final int sevenDayCount; // days of the 7 that have a forecast
+  final double? liveMae, liveRmse, liveMape, liveWape;
+  final int mapeSkipped; // finished days left out of MAPE (very low sales)
   final int comparedDays;
   final BacktestScore? backtest;
   final BacktestScore? baseline;
@@ -123,22 +138,26 @@ class ModelForecastResult {
 
   const ModelForecastResult({
     required this.model,
-    required this.chartPoints,
+    this.actuals = const {},
+    this.pastForecasts = const {},
     required this.history,
     this.upcoming = const {},
     required this.todayForecast,
     required this.tomorrowForecast,
     required this.sevenDayTotal,
+    this.sevenDayCount = 7,
     required this.liveMae,
     required this.liveRmse,
     required this.liveMape,
+    this.liveWape,
+    this.mapeSkipped = 0,
     required this.comparedDays,
     required this.backtest,
     required this.baseline,
     required this.warningMessage,
   });
 
-  double? get avgDaily => sevenDayTotal == null ? null : sevenDayTotal! / 7;
+  double? get avgDaily => sevenDayTotal == null || sevenDayCount == 0 ? null : sevenDayTotal! / sevenDayCount;
 }
 
 // ---------------------------------------------------------------------------
@@ -256,7 +275,7 @@ class ModelForecastService {
     if (forecasts.isEmpty) {
       return ModelForecastResult(
         model: model,
-        chartPoints: const [],
+        actuals: {for (final e in actuals.entries) if (e.key.isBefore(today)) e.key: e.value},
         history: const [],
         todayForecast: null,
         tomorrowForecast: null,
@@ -268,51 +287,52 @@ class ModelForecastService {
         backtest: backtest,
         baseline: baseline,
         warningMessage: 'No ${model.label} forecasts are stored yet. Press "Run new forecast" '
-            '(or run wacky_forecast.py) to train the models.'
+            '(or run wacky_forecast.py on your laptop).'
             '${model == ForecastModelType.lstm ? ' LSTM needs TensorFlow on the computer or server that runs it.' : ''}',
       );
     }
 
     // Live accuracy: finished days only (today is still partial).
-    var n = 0, pctN = 0;
-    var absSum = 0.0, sqSum = 0.0, pctSum = 0.0;
     final history = <ModelPoint>[];
     forecasts.forEach((d, p) {
       final a = actuals[d];
-      if (a == null || !d.isBefore(today)) return;
-      final e = p - a;
-      n++;
-      absSum += e.abs();
-      sqSum += e * e;
-      if (a > 0) {
-        pctSum += e.abs() / a;
-        pctN++;
-      }
-      history.add(ModelPoint(d, p, a));
+      if (a != null && d.isBefore(today)) history.add(ModelPoint(d, p, a));
     });
     history.sort((x, y) => y.date.compareTo(x.date));
-
-    final tomorrow = _addDays(today, 1);
-    double? sevenTotal = 0;
-    for (var i = 1; i <= 7; i++) {
-      final v = forecasts[_addDays(today, i)];
-      if (v == null) {
-        sevenTotal = null;
-        break;
+    final n = history.length;
+    var absSum = 0.0, sqSum = 0.0, actSum = 0.0;
+    for (final h in history) {
+      final e = h.error!;
+      absSum += e.abs();
+      sqSum += e * e;
+      actSum += h.actual!;
+    }
+    // MAPE: skip very low days (closed / half days, sales not logged), like the Python.
+    final sorted = [for (final h in history) if (h.actual! > 0) h.actual!]..sort();
+    final median = sorted.isEmpty ? 0.0 : sorted[sorted.length ~/ 2];
+    var pctSum = 0.0, pctN = 0;
+    for (final h in history) {
+      if (h.actual! > 0 && h.actual! >= kMapeMinShare * median) {
+        pctSum += h.error!.abs() / h.actual!;
+        pctN++;
       }
-      sevenTotal = sevenTotal! + v;
     }
 
-    final chartStart = _addDays(today, -13), chartEnd = _addDays(today, 7);
-    final dates = forecasts.keys.toList()..sort();
-    final chart = [
-      for (final d in dates)
-        if (!d.isBefore(chartStart) && !d.isAfter(chartEnd)) ModelPoint(d, forecasts[d]!, actuals[d]),
-    ];
+    final tomorrow = _addDays(today, 1);
+    // Next 7 days = today + the next 6 (what the Python saves).
+    var sevenSum = 0.0, sevenDays = 0;
+    for (var i = 0; i < kAheadDays; i++) {
+      final v = forecasts[_addDays(today, i)];
+      if (v != null) {
+        sevenSum += v;
+        sevenDays++;
+      }
+    }
+    final double? sevenTotal = sevenDays == 0 ? null : sevenSum;
 
     final warnings = <String>[];
-    if (forecasts[tomorrow] == null) {
-      warnings.add('Stored forecasts end on ${formatShortDate(dates.last)}. Run a new forecast to extend them.');
+    if (forecasts[today] == null && forecasts[tomorrow] == null) {
+      warnings.add('No forecast for today yet. Press "Run new forecast" to make the next 7 days.');
     }
     if (actuals.isNotEmpty) {
       final lastLog = actuals.keys.reduce((a, b) => a.isAfter(b) ? a : b);
@@ -321,22 +341,29 @@ class ModelForecastService {
             'are made without newer data.');
       }
     }
-    if (n < 14) {
-      warnings.add('Only $n past days have both a stored forecast and an actual, so the live accuracy '
-          'is not reliable yet. Use the backtest scores for now.');
+    if (n < 7) {
+      warnings.add('Only $n past day${n == 1 ? '' : 's'} have both a stored forecast and an actual, so the live '
+          'accuracy is not reliable yet. Use the test scores for now.');
     }
 
     return ModelForecastResult(
       model: model,
-      chartPoints: chart,
-      history: history.take(kHistoryRows).toList(),
-      upcoming: {for (final e in forecasts.entries) if (e.key.isAfter(today)) e.key: e.value},
+      actuals: {for (final e in actuals.entries) if (e.key.isBefore(today)) e.key: e.value},
+      pastForecasts: {for (final e in forecasts.entries) if (e.key.isBefore(today)) e.key: e.value},
+      history: history,
+      upcoming: {
+        for (var i = 0; i < kAheadDays; i++)
+          if (forecasts[_addDays(today, i)] != null) _addDays(today, i): forecasts[_addDays(today, i)]!,
+      },
       todayForecast: forecasts[today],
       tomorrowForecast: forecasts[tomorrow],
       sevenDayTotal: sevenTotal,
+      sevenDayCount: sevenDays,
       liveMae: n == 0 ? null : absSum / n,
       liveRmse: n == 0 ? null : math.sqrt(sqSum / n),
       liveMape: pctN == 0 ? null : pctSum / pctN * 100,
+      liveWape: actSum <= 0 ? null : absSum / actSum * 100,
+      mapeSkipped: n - pctN,
       comparedDays: n,
       backtest: backtest,
       baseline: baseline,
@@ -413,9 +440,9 @@ class _ModelForecastScreenState extends State<ModelForecastScreen> with SingleTi
   }
 
   Future<ModelForecastResult> _load(ForecastModelType model) => _cache.putIfAbsent(model, () async {
-        final actuals = await _actualsFuture;
-        return _service.run(model, actuals);
-      });
+    final actuals = await _actualsFuture;
+    return _service.run(model, actuals);
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -492,20 +519,20 @@ class _StateMessage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 44, color: color),
-              const SizedBox(height: 12),
-              Text(text, textAlign: TextAlign.center),
-              const SizedBox(height: 8),
-              TextButton(onPressed: onRetry, child: const Text('Retry')),
-            ],
-          ),
-        ),
-      );
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 44, color: color),
+          const SizedBox(height: 12),
+          Text(text, textAlign: TextAlign.center),
+          const SizedBox(height: 8),
+          TextButton(onPressed: onRetry, child: const Text('Retry')),
+        ],
+      ),
+    ),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -613,9 +640,19 @@ class _ModelContent extends StatelessWidget {
         ]),
         const SizedBox(height: 12),
         Row(children: [
-          Expanded(child: _KpiCard(title: 'NEXT 7 DAYS TOTAL', value: _g(result.sevenDayTotal), icon: Icons.water_drop_outlined)),
+          Expanded(
+            child: _KpiCard(
+              title: 'NEXT 7 DAYS TOTAL',  // today + 6
+              value: _g(result.sevenDayTotal),
+              icon: Icons.water_drop_outlined,
+              chip: result.sevenDayTotal != null && result.sevenDayCount < 7
+                  ? 'only ${result.sevenDayCount} of 7 days forecast'
+                  : null,
+              chipColor: AppColors.warnStrong,
+            ),
+          ),
           const SizedBox(width: 12),
-          Expanded(child: _KpiCard(title: 'AVG DAILY (NEXT 7)', value: _g(result.avgDaily), icon: Icons.bar_chart)),
+          Expanded(child: _KpiCard(title: 'AVG DAILY (NEXT 7 DAYS)', value: _g(result.avgDaily), icon: Icons.bar_chart)),
         ]),
         const SizedBox(height: 12),
         _Card(
@@ -623,19 +660,25 @@ class _ModelContent extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SectionLabel('Daily gallon demand'),
-              const SizedBox(height: 8),
-              Wrap(spacing: 16, children: [
-                const _LegendDot(color: _lineBlue, label: 'Actual'),
-                _LegendDot(color: _green, label: 'Forecast (${result.model.label})'),
-                _LegendDot(color: AppColors.warnStrong, label: 'Target ${kDailyTargetGallons.toStringAsFixed(0)}'),
-              ]),
-              const SizedBox(height: 12),
-              SizedBox(height: 240, child: _ForecastChart(points: result.chartPoints)),
+              const SizedBox(height: 10),
+              DemandChart(
+                actual: result.actuals,
+                forecast: result.upcoming,
+                pastForecast: result.pastForecasts,
+                target: kDailyTargetGallons,
+                forecastLabel: 'Forecast (${result.model.label})',
+                height: 240,
+                actualColor: _lineBlue,
+                forecastColor: _green,
+                targetColor: AppColors.warnStrong,
+                mutedColor: AppColors.textMuted,
+                accentColor: AppColors.primary,
+              ),
             ],
           ),
         ),
         const SizedBox(height: 12),
-        _PeriodTotalsCard(model: result.model, upcoming: result.upcoming),
+        _SevenDayCard(model: result.model, upcoming: result.upcoming),
         const SizedBox(height: 12),
         _DeliveryPlanCard(tomorrowForecast: tomorrow, areaFuture: areaFuture),
         const SizedBox(height: 12),
@@ -671,8 +714,9 @@ class _AccuracyCard extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             b?.runAt == null
-                ? 'Backtest: not trained yet.'
-                : 'Backtest from the last training (${formatShortDate(b!.runAt!)}, ${b.n ?? 0} test days)',
+                ? 'Test: not trained yet. Press "Run new forecast".'
+                : 'Test: ${formatShortDate(kTestStart)} – ${formatShortDate(_addDays(_day(b!.runAt!), -1))} '
+                '(${b.n ?? 0} days with sales) · trained ${formatShortDate(b.runAt!)}',
             style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
           ),
           const SizedBox(height: 8),
@@ -697,8 +741,8 @@ class _AccuracyCard extends StatelessWidget {
               child: Text(
                 beats
                     ? '${result.model.label} beats the 7-day-average baseline '
-                        '(${(base!.wape! - b!.wape!).toStringAsFixed(1)} points lower WAPE).'
-                    : '${result.model.label} does NOT beat the 7-day-average baseline on this data.',
+                    '(${(base!.wape! - b!.wape!).toStringAsFixed(1)} points lower WAPE).'
+                    : '${result.model.label} does NOT beat the 7-day-average baseline on the test days.',
                 style: TextStyle(
                     color: beats ? _green : AppColors.warnStrong, fontSize: 12.5, fontWeight: FontWeight.w600),
               ),
@@ -706,15 +750,18 @@ class _AccuracyCard extends StatelessWidget {
           const Divider(height: 28),
           Text('Live: stored forecast vs. actual, last $kAccuracyWindowDays days (finished days only)',
               style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
-          _row('MAE', _v(result.liveMae, ' gal', 2)),
-          _row('RMSE', _v(result.liveRmse, ' gal', 2)),
+          _row('WAPE', _v(result.liveWape, '%')),
+          _row('MAE', _v(result.liveMae, ' gal', 1)),
+          _row('RMSE', _v(result.liveRmse, ' gal', 1)),
           _row('MAPE', _v(result.liveMape, '%')),
           _row('Days compared', '${result.comparedDays}'),
           const SizedBox(height: 6),
-          const Text(
-            'WAPE = total error ÷ total gallons. It is the fairest single score here because MAPE '
-            'blows up on low-sales days. Baseline = average of the previous 7 days.',
-            style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+          Text(
+            'WAPE = total error ÷ total gallons sold: the main score. MAE = average miss in gallons. '
+                'RMSE = like MAE but punishes big misses more. MAPE = average % miss; it leaves out very '
+                'low days (under 30% of a normal day)${result.mapeSkipped > 0 ? ', ${result.mapeSkipped} here' : ''}, '
+                'because one 5-gallon day can push it over 100%. Baseline = average of the previous 7 days.',
+            style: const TextStyle(fontSize: 11, color: AppColors.textMuted, height: 1.35),
           ),
         ],
       ),
@@ -724,103 +771,100 @@ class _AccuracyCard extends StatelessWidget {
   static const _head = TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.textMuted);
 
   Widget _cmp(String label, String a, String b, {bool bold = false}) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        child: Row(children: [
-          Expanded(flex: 3, child: Text(label, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600))),
-          Expanded(
-              flex: 2,
-              child: Text(a, textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w800))),
-          Expanded(
-              flex: 2,
-              child: Text(b, textAlign: TextAlign.right, style: const TextStyle(color: AppColors.textMuted))),
-        ]),
-      );
+    padding: const EdgeInsets.symmetric(vertical: 7),
+    child: Row(children: [
+      Expanded(flex: 3, child: Text(label, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w600))),
+      Expanded(
+          flex: 2,
+          child: Text(a, textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w800))),
+      Expanded(
+          flex: 2,
+          child: Text(b, textAlign: TextAlign.right, style: const TextStyle(color: AppColors.textMuted))),
+    ]),
+  );
 
   Widget _row(String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w800)),
-        ]),
-      );
+    padding: const EdgeInsets.symmetric(vertical: 7),
+    child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+      Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+      Text(value, style: const TextStyle(fontWeight: FontWeight.w800)),
+    ]),
+  );
 }
 
 // ---------------------------------------------------------------------------
-// Weekly / 30-day totals from this model's own daily forecasts
+// 7-day forecast: today + the next 6, one bar per day
 // ---------------------------------------------------------------------------
 
-class _PeriodTotalsCard extends StatelessWidget {
+class _SevenDayCard extends StatelessWidget {
   final ForecastModelType model;
   final Map<DateTime, double> upcoming;
-  const _PeriodTotalsCard({required this.model, required this.upcoming});
+  const _SevenDayCard({required this.model, required this.upcoming});
 
   @override
   Widget build(BuildContext context) {
-    final tomorrow = _addDays(_day(DateTime.now()), 1);
-    const periods = [('Next 7 days', 0, 7), ('Week 2', 7, 14), ('Week 3', 14, 21), ('Week 4', 21, 28), ('Next 30 days', 0, 30)];
-    final rows = <(String, DateTime, DateTime, double, int, int)>[];
-    for (final (label, a, b) in periods) {
-      var sum = 0.0, have = 0;
-      for (var i = a; i < b; i++) {
-        final v = upcoming[_addDays(tomorrow, i)];
-        if (v != null) {
-          sum += v;
-          have++;
-        }
-      }
-      if (have > 0) rows.add((label, _addDays(tomorrow, a), _addDays(tomorrow, b - 1), sum, have, b - a));
-    }
+    final today = _day(DateTime.now());
+    final days = [for (var i = 0; i < kAheadDays; i++) _addDays(today, i)];
+    final have = [for (final d in days) if (upcoming[d] != null) upcoming[d]!];
+    final top = math.max(kDailyTargetGallons, have.isEmpty ? 0.0 : have.reduce(math.max)) * 1.05;
+
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SectionLabel('${model.label} · weekly and monthly totals'),
-          const SizedBox(height: 10),
-          if (rows.isEmpty)
-            const Text('No future forecasts stored for this model yet.')
+          SectionLabel('${model.label} · next 7 days'),
+          const SizedBox(height: 4),
+          Text('${formatShortDate(days.first)} – ${formatShortDate(days.last)} · bar = forecast, line = daily target',
+              style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+          const SizedBox(height: 12),
+          if (have.isEmpty)
+            const Text('No forecast for the next 7 days yet.')
           else
-            GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 1.55,
-              children: [
-                for (final (label, start, end, sum, have, days) in rows)
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: label == 'Next 30 days' ? AppColors.primary : AppColors.paleSurface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppColors.borderSoft),
-                    ),
-                    child: DefaultTextStyle.merge(
-                      style: TextStyle(color: label == 'Next 30 days' ? Colors.white : AppColors.inkDark),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                          Text('${sum.round()} gal',
-                              style: TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w800,
-                                  color: label == 'Next 30 days' ? Colors.white : AppColors.primary)),
-                          Text(
-                            '${formatShortDate(start)} – ${formatShortDate(end)} · ~${(sum / have).round()}/day'
-                            '${have < days ? '\nonly $have of $days days forecast' : ''}',
-                            style: TextStyle(
-                                fontSize: 11.5,
-                                height: 1.3,
-                                color: label == 'Next 30 days' ? Colors.white70 : AppColors.textMuted),
-                          ),
-                        ],
-                      ),
-                    ),
+            for (final d in days)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(children: [
+                  SizedBox(
+                    width: 104,
+                    child: Text(d == today ? 'Today' : _long(d),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, fontWeight: d == today ? FontWeight.w800 : FontWeight.w500)),
                   ),
-              ],
-            ),
+                  Expanded(
+                    child: LayoutBuilder(builder: (context, c) {
+                      final v = upcoming[d];
+                      final w = v == null ? 0.0 : c.maxWidth * v / top;
+                      final t = c.maxWidth * kDailyTargetGallons / top;
+                      return SizedBox(
+                        height: 16,
+                        child: Stack(children: [
+                          Container(
+                            decoration: BoxDecoration(color: AppColors.mist, borderRadius: BorderRadius.circular(8)),
+                          ),
+                          Container(
+                            width: w,
+                            decoration: BoxDecoration(
+                              color: (v ?? 0) >= kDailyTargetGallons ? _green : AppColors.primary,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          Positioned(
+                            left: t - 1,
+                            top: 0,
+                            bottom: 0,
+                            child: Container(width: 2, color: AppColors.warnStrong),
+                          ),
+                        ]),
+                      );
+                    }),
+                  ),
+                  SizedBox(
+                    width: 56,
+                    child: Text(_g(upcoming[d]),
+                        textAlign: TextAlign.right, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                  ),
+                ]),
+              ),
         ],
       ),
     );
@@ -892,9 +936,9 @@ class _DeliveryPlanCard extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               'Barangay figures = this model\'s forecast × each barangay\'s share of the last '
-              '$kAreaShareWindowDays days of deliveries. Truck trips = the larger of forecast '
-              'and target ÷ ${kTripCapacityGallons.toStringAsFixed(0)} gal per trip, rounded up. '
-              'The Delivery Schedule picks which barangays go first.',
+                  '$kAreaShareWindowDays days of deliveries. Truck trips = the larger of forecast '
+                  'and target ÷ ${kTripCapacityGallons.toStringAsFixed(0)} gal per trip, rounded up. '
+                  'The Delivery Schedule picks which barangays go first.',
               style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
             ),
           ],
@@ -910,13 +954,13 @@ class _PlanStat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textMuted)),
-          const SizedBox(height: 2),
-          Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-        ],
-      );
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textMuted)),
+      const SizedBox(height: 2),
+      Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+    ],
+  );
 }
 
 class _PlanStatus extends StatelessWidget {
@@ -931,7 +975,7 @@ class _PlanStatus extends StatelessWidget {
     final text = over
         ? 'Forecast is ${diff.toStringAsFixed(0)} gal above the daily target. Prepare extra stock and trips.'
         : 'Forecast is ${(-diff).toStringAsFixed(0)} gal under the daily target. The schedule adds the next '
-            'barangays in the queue until ${kDailyTargetGallons.toStringAsFixed(0)} gal is reached.';
+        'barangays in the queue until ${kDailyTargetGallons.toStringAsFixed(0)} gal is reached.';
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(10),
@@ -948,25 +992,25 @@ class _AreaRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Column(children: [
-          Row(children: [
-            Expanded(child: Text(area, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
-            Text('${gallons.toStringAsFixed(0)} gal  ·  ${(share * 100).toStringAsFixed(0)}%',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-          ]),
-          const SizedBox(height: 4),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: share.clamp(0.0, 1.0),
-              minHeight: 6,
-              backgroundColor: AppColors.mist,
-              valueColor: const AlwaysStoppedAnimation(AppColors.primary),
-            ),
-          ),
-        ]),
-      );
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Column(children: [
+      Row(children: [
+        Expanded(child: Text(area, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
+        Text('${gallons.toStringAsFixed(0)} gal  ·  ${(share * 100).toStringAsFixed(0)}%',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+      ]),
+      const SizedBox(height: 4),
+      ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: LinearProgressIndicator(
+          value: share.clamp(0.0, 1.0),
+          minHeight: 6,
+          backgroundColor: AppColors.mist,
+          valueColor: const AlwaysStoppedAnimation(AppColors.primary),
+        ),
+      ),
+    ]),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -999,7 +1043,34 @@ class _ForecastHistoryCard extends StatelessWidget {
               Expanded(flex: 2, child: Text('ERROR', textAlign: TextAlign.right, style: head)),
             ]),
             const Divider(height: 12),
-            for (final r in rows) _HistoryRow(point: r),
+            for (final r in rows.take(kHistoryRows)) _HistoryRow(point: r),
+            if (rows.length > kHistoryRows) ...[
+              const SizedBox(height: 8),
+              Center(
+                child: OutlinedButton(
+                  onPressed: () => showModalBottomSheet(
+                    context: context,
+                    isScrollControlled: true,
+                    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+                    builder: (_) => DraggableScrollableSheet(
+                      expand: false,
+                      initialChildSize: 0.8,
+                      builder: (_, controller) => ListView(
+                        controller: controller,
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          Text('Forecast history · ${rows.length} days',
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                          const SizedBox(height: 12),
+                          for (final r in rows) _HistoryRow(point: r),
+                        ],
+                      ),
+                    ),
+                  ),
+                  child: Text('View all ${rows.length} days'),
+                ),
+              ),
+            ],
           ],
         ],
       ),
@@ -1039,130 +1110,6 @@ class _HistoryRow extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Chart
-// ---------------------------------------------------------------------------
-
-class _ForecastChart extends StatelessWidget {
-  final List<ModelPoint> points;
-  const _ForecastChart({required this.points});
-
-  @override
-  Widget build(BuildContext context) {
-    if (points.isEmpty) return const Center(child: Text('No data'));
-
-    final today = _day(DateTime.now());
-    final start = points.first.date;
-    final span = _daysBetween(start, points.last.date);
-
-    final actual = <FlSpot>[];
-    final predicted = <FlSpot>[];
-    var maxY = kDailyTargetGallons;
-    for (final p in points) {
-      final x = _daysBetween(start, p.date).toDouble();
-      predicted.add(FlSpot(x, p.predicted));
-      maxY = math.max(maxY, p.predicted);
-      if (p.actual != null && p.date.isBefore(today)) {
-        // today's actual is still incomplete, so it is not drawn
-        actual.add(FlSpot(x, p.actual!));
-        maxY = math.max(maxY, p.actual!);
-      }
-    }
-    maxY = (maxY * 1.15).ceilToDouble();
-    final todayX = _daysBetween(start, today).toDouble();
-
-    LineChartBarData line(List<FlSpot> spots, Color c, {bool dashed = false}) => LineChartBarData(
-          spots: spots,
-          color: c,
-          barWidth: 2.5,
-          dashArray: dashed ? [6, 4] : null,
-          dotData: FlDotData(
-            show: true,
-            getDotPainter: (s, p, b, i) =>
-                FlDotCirclePainter(radius: 3.5, color: Colors.white, strokeColor: c, strokeWidth: 2),
-          ),
-        );
-
-    return LineChart(
-      LineChartData(
-        minX: 0,
-        maxX: math.max(span, 1).toDouble(),
-        minY: 0,
-        maxY: maxY,
-        gridData: FlGridData(
-          drawVerticalLine: false,
-          horizontalInterval: maxY / 4,
-          getDrawingHorizontalLine: (_) => const FlLine(color: Colors.black12, strokeWidth: 1),
-        ),
-        borderData: FlBorderData(show: false),
-        extraLinesData: ExtraLinesData(
-          horizontalLines: [
-            HorizontalLine(y: kDailyTargetGallons, color: AppColors.warnStrong.withValues(alpha: 0.7), strokeWidth: 1.5, dashArray: [6, 4]),
-          ],
-          verticalLines: [
-            if (todayX >= 0 && todayX <= span)
-              VerticalLine(
-                x: todayX,
-                color: Colors.black38,
-                strokeWidth: 1,
-                dashArray: [4, 4],
-                label: VerticalLineLabel(
-                  show: true,
-                  alignment: Alignment.topRight,
-                  labelResolver: (_) => 'Today',
-                  style: const TextStyle(fontSize: 10, color: AppColors.textMuted),
-                ),
-              ),
-          ],
-        ),
-        titlesData: FlTitlesData(
-          topTitles: const AxisTitles(),
-          rightTitles: const AxisTitles(),
-          leftTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              reservedSize: 36,
-              interval: maxY / 4,
-              getTitlesWidget: (v, _) =>
-                  Text(v.toStringAsFixed(0), style: const TextStyle(fontSize: 10, color: AppColors.textMuted)),
-            ),
-          ),
-          bottomTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              interval: 3,
-              reservedSize: 28,
-              getTitlesWidget: (v, _) {
-                final i = v.toInt();
-                if (i < 0 || i > span) return const SizedBox();
-                return Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(formatShortDate(_addDays(start, i)),
-                      style: const TextStyle(fontSize: 10, color: AppColors.textMuted)),
-                );
-              },
-            ),
-          ),
-        ),
-        lineTouchData: LineTouchData(
-          touchTooltipData: LineTouchTooltipData(
-            getTooltipItems: (spots) => spots
-                .map((s) => LineTooltipItem(
-                      s.y.toStringAsFixed(0),
-                      TextStyle(color: s.bar.color, fontWeight: FontWeight.bold),
-                    ))
-                .toList(),
-          ),
-        ),
-        lineBarsData: [
-          line(predicted, _green, dashed: true),
-          if (actual.isNotEmpty) line(actual, _lineBlue),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Small reusable widgets
 // ---------------------------------------------------------------------------
 
@@ -1172,15 +1119,15 @@ class _Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppColors.borderSoft),
-        ),
-        child: child,
-      );
+    width: double.infinity,
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: AppColors.borderSoft),
+    ),
+    child: child,
+  );
 }
 
 class _KpiCard extends StatelessWidget {
@@ -1192,51 +1139,34 @@ class _KpiCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _Card(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(
-                child: Text(title,
-                    style: const TextStyle(color: AppColors.labelBlue, fontWeight: FontWeight.w800, fontSize: 11)),
-              ),
-              CircleAvatar(radius: 16, backgroundColor: AppColors.mist, child: Icon(icon, size: 16, color: AppColors.primary)),
-            ]),
-            const SizedBox(height: 8),
-            Text(value, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: AppColors.primary)),
-            const Text('Gallons', style: TextStyle(color: AppColors.textMuted)),
-            const SizedBox(height: 6),
-            if (chip != null)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: (chipColor ?? _green).withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(chip!, style: TextStyle(color: chipColor, fontSize: 11, fontWeight: FontWeight.w700)),
-              )
-            else
-              const SizedBox(height: 22),
-          ],
-        ),
-      );
-}
-
-class _LegendDot extends StatelessWidget {
-  final Color color;
-  final String label;
-  const _LegendDot({required this.color, required this.label});
-
-  @override
-  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white, border: Border.all(color: color, width: 2)),
-        ),
-        const SizedBox(width: 6),
-        Text(label, style: const TextStyle(fontSize: 12)),
-      ]);
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Text(title,
+                style: const TextStyle(color: AppColors.labelBlue, fontWeight: FontWeight.w800, fontSize: 11)),
+          ),
+          CircleAvatar(radius: 16, backgroundColor: AppColors.mist, child: Icon(icon, size: 16, color: AppColors.primary)),
+        ]),
+        const SizedBox(height: 8),
+        Text(value, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: AppColors.primary)),
+        const Text('Gallons', style: TextStyle(color: AppColors.textMuted)),
+        const SizedBox(height: 6),
+        if (chip != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: (chipColor ?? _green).withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(chip!, style: TextStyle(color: chipColor, fontSize: 11, fontWeight: FontWeight.w700)),
+          )
+        else
+          const SizedBox(height: 22),
+      ],
+    ),
+  );
 }
 
 class _Banner extends StatelessWidget {
@@ -1245,13 +1175,13 @@ class _Banner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppColors.warnBg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFFFED7AA)),
-        ),
-        child: Text(text, style: const TextStyle(color: AppColors.warnText, fontSize: 13)),
-      );
+    width: double.infinity,
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: AppColors.warnBg,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: const Color(0xFFFED7AA)),
+    ),
+    child: Text(text, style: const TextStyle(color: AppColors.warnText, fontSize: 13)),
+  );
 }

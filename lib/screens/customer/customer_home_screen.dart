@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../services/app_update_service.dart';
 import '../../services/translations.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -29,6 +30,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   void initState() {
     super.initState();
     _loadProfile();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppUpdateService.instance.checkOnStartup(context);
+    });
   }
 
   Future<void> _loadProfile() async {

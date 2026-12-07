@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../services/app_update_service.dart';
 import '../../services/translations.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/language_service.dart';
@@ -265,6 +266,14 @@ class _CustomerSettingsScreenState extends State<CustomerSettingsScreen> {
                               LanguageService.t('about'),
                               tr('About Wacky Water App:\n\nVersion: {0}\nStation: Libertad, Tungawan, Zamboanga Sibugay\n\nWacky Water brings purified water refills to your doorstep, with delivery scheduling by barangay and machine-learning forecasts of daily demand for the station.', [kAppVersion]),
                             ),
+                          ),
+                          Divider(height: 1),
+                          ListTile(
+                            leading: Icon(Icons.system_update_outlined, color: AppColors.primary),
+                            title: Text(tr('Check for Updates'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                            subtitle: Text('Current Version: v$kAppVersion', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                            trailing: Icon(Icons.refresh, color: AppColors.primary),
+                            onTap: () => AppUpdateService.instance.checkForUpdates(context, silentIfLatest: false),
                           ),
                         ],
                       ),

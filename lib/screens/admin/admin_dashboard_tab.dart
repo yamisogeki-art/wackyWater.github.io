@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import '../../services/admin_notification_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -10,6 +9,7 @@ import '../../services/forecast_service.dart';
 import '../../widgets/logout_confirm.dart';
 import 'admin_announcements_screen.dart';
 import 'admin_drawer.dart';
+import '../../widgets/demand_chart.dart';
 
 import '../../constants/ops_config.dart';
 import '../../utils/validators.dart';
@@ -51,7 +51,22 @@ class _DashboardData {
   late final Map<DateTime, double> predicted = {for (final p in forecast.forecast) _day(p.date): p.gallons};
 
   DateTime get today => _day(DateTime.now());
-  DateTime get tomorrow => today.add(const Duration(days: 1));
+  DateTime get tomorrow => DateTime(today.year, today.month, today.day + 1);
+
+  /// Finished days only: today's sales are still coming in.
+  Map<DateTime, double> get finishedActual => {for (final e in actual.entries) if (e.key.isBefore(today)) e.key: e.value};
+
+  /// Forecast for today + the next 6 days (what the Python saves).
+  Map<DateTime, double> get next7 => {
+    for (var i = 0; i < 7; i++)
+      if (predicted[DateTime(today.year, today.month, today.day + i)] != null)
+        DateTime(today.year, today.month, today.day + i): predicted[DateTime(today.year, today.month, today.day + i)]!,
+  };
+
+  double? get next7Total => next7.isEmpty ? null : next7.values.fold<double>(0, (a, b) => a + b);
+
+  /// Forecasts that were stored for days that are now finished.
+  Map<DateTime, double> get pastPredicted => {for (final e in predicted.entries) if (e.key.isBefore(today)) e.key: e.value};
 
   double? get todayForecast => predicted[today];
   double? get tomorrowForecast => predicted[tomorrow];
@@ -61,7 +76,7 @@ class _DashboardData {
     final list = <_Pair>[];
     predicted.forEach((d, p) {
       final a = actual[d];
-      if (a != null && !d.isAfter(today)) list.add(_Pair(d, a, p));
+      if (a != null && d.isBefore(today)) list.add(_Pair(d, a, p)); // finished days only
     });
     list.sort((a, b) => b.date.compareTo(a.date));
     return list;
@@ -71,12 +86,22 @@ class _DashboardData {
   double? get rmse => pairs.isEmpty
       ? null
       : math.sqrt(pairs.map((p) => p.error * p.error).reduce((a, b) => a + b) / pairs.length);
-  double? get mape {
-    final apes = pairs.map((p) => p.ape).whereType<double>().toList();
-    return apes.isEmpty ? null : apes.reduce((a, b) => a + b) / apes.length;
+  /// Total error ÷ total gallons sold: the main score (same as the Python).
+  double? get wape {
+    if (pairs.isEmpty) return null;
+    final sold = pairs.fold<double>(0, (s, p) => s + p.actual);
+    return sold <= 0 ? null : pairs.fold<double>(0, (s, p) => s + p.error) / sold * 100;
   }
 
-  double? get accuracy => mape == null ? null : (100 - mape!).clamp(0, 100).toDouble();
+  /// MAPE leaves out very low days (under 30% of a normal day): one 5-gallon day would
+  /// otherwise count as a several-hundred-percent error. Same rule as the Python.
+  double? get mape {
+    final sorted = [for (final p in pairs) if (p.actual > 0) p.actual]..sort();
+    if (sorted.isEmpty) return null;
+    final floor = 0.3 * sorted[sorted.length ~/ 2];
+    final apes = [for (final p in pairs) if (p.actual >= floor && p.actual > 0) p.ape!];
+    return apes.isEmpty ? null : apes.reduce((a, b) => a + b) / apes.length;
+  }
 
   double? get weeklyAverage {
     if (forecast.history.isEmpty) return null;
@@ -87,18 +112,6 @@ class _DashboardData {
   }
 
   int get weeklyDays => math.min(7, forecast.history.length);
-
-  /// Gallons so far this month + the weekly average for the days not recorded yet.
-  double? get monthProjection {
-    final avg = weeklyAverage;
-    if (avg == null) return null;
-    final now = today;
-    final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
-    final monthRows = forecast.history.where((p) => p.date.year == now.year && p.date.month == now.month);
-    final sofar = monthRows.fold<double>(0, (s, p) => s + p.gallons);
-    final lastDay = monthRows.isEmpty ? 0 : monthRows.map((p) => p.date.day).reduce(math.max);
-    return sofar + avg * (daysInMonth - lastDay);
-  }
 
   String get modelName => ForecastService.displayName(forecast.modelVersion);
 
@@ -435,8 +448,8 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
               icon: Icons.calendar_month_outlined,
               iconBg: const Color(0xFFE3EBFA),
               iconColor: _blue,
-              footer: d.accuracy != null
-                  ? _Pill('100 − MAPE: ${d.accuracy!.round()}%', _green, const Color(0xFFE8F6EC))
+              footer: today != null
+                  ? Text('Model: ${d.modelName}', style: const TextStyle(fontSize: 11.5, color: _muted))
                   : const Text('No forecast saved for today', style: TextStyle(fontSize: 11.5, color: _muted)),
             ),
           ),
@@ -475,12 +488,16 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
           const SizedBox(width: 12),
           Expanded(
             child: _Kpi(
-              title: 'MONTHLY TOTAL (PROJECTED)',
-              value: d.monthProjection == null ? '—' : _num(d.monthProjection!),
+              title: 'NEXT 7 DAYS (FORECAST)',
+              value: d.next7Total == null ? '—' : _num(d.next7Total!),
               icon: Icons.water_drop_outlined,
               iconBg: const Color(0xFFE3F4E8),
               iconColor: _green,
-              footer: const Text('This Month', style: TextStyle(fontSize: 11.5, color: _muted)),
+              footer: Text(
+                  d.next7.isEmpty
+                      ? 'No forecast yet'
+                      : 'Today – ${_md(d.next7.keys.reduce((a, b) => a.isAfter(b) ? a : b))}',
+                  style: const TextStyle(fontSize: 11.5, color: _muted)),
             ),
           ),
         ]),
@@ -506,106 +523,30 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
 
   Widget _chartCard(_DashboardData d) {
     final hist = d.forecast.history;
-    Widget body;
-    if (hist.isEmpty) {
-      body = const SizedBox(height: 160, child: Center(child: Text('No sales history yet.', style: TextStyle(color: _muted))));
-    } else {
-      final recent = hist.length > 11 ? hist.sublist(hist.length - 11) : hist;
-      final start = _day(recent.first.date);
-      double x(DateTime dt) => _day(dt).difference(start).inDays.toDouble();
-
-      final actualSpots = [for (final p in recent) FlSpot(x(p.date), p.gallons)];
-      final forecastSpots = [
-        for (final p in d.forecast.forecast)
-          if (!_day(p.date).isBefore(start)) FlSpot(x(p.date), p.gallons),
-      ]..sort((a, b) => a.x.compareTo(b.x));
-
-      final all = [...actualSpots, ...forecastSpots];
-      final maxX = all.map((s) => s.x).reduce(math.max);
-      var minY = all.map((s) => s.y).reduce(math.min);
-      var maxY = all.map((s) => s.y).reduce(math.max);
-      final pad = math.max(5.0, (maxY - minY) * 0.15);
-      minY = math.max(0.0, ((minY - pad) / 10).floorToDouble() * 10);
-      maxY = ((maxY + pad) / 10).ceilToDouble() * 10;
-      final interval = math.max(1.0, ((maxY - minY) / 5).ceilToDouble());
-
-      LineChartBarData line(List<FlSpot> spots, Color c, {bool dashed = false}) => LineChartBarData(
-        spots: spots,
-        isCurved: false,
-        color: c,
-        barWidth: 2,
-        dashArray: dashed ? [6, 4] : null,
-        dotData: FlDotData(
-          show: true,
-          getDotPainter: (s, p, b, i) =>
-              FlDotCirclePainter(radius: 3.5, color: Colors.white, strokeWidth: 2, strokeColor: c),
+    final Widget body = hist.isEmpty && d.next7.isEmpty
+        ? const SizedBox(height: 160, child: Center(child: Text('No sales history yet.', style: TextStyle(color: _muted))))
+        : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      DemandChart(
+        actual: d.finishedActual,
+        forecast: d.next7,
+        pastForecast: d.pastPredicted,
+        target: kDailyTargetGallons,
+        forecastLabel: 'Forecast (${d.modelName})',
+        initialDays: 21,
+        actualColor: _blue,
+        forecastColor: _green,
+        mutedColor: _muted,
+        accentColor: _navy,
+      ),
+      if (d.next7.isEmpty)
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Text('The dashed forecast line appears once a forecast has been generated.',
+              style: TextStyle(fontSize: 11.5, color: _muted)),
         ),
-      );
-
-      body = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(spacing: 14, runSpacing: 4, children: [
-            const _LegendDot('Actual Demand', _blue, dashed: false),
-            _LegendDot('Forecasted Demand (${d.modelName})', _green, dashed: true),
-          ]),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 220,
-            child: LineChart(
-              LineChartData(
-                minX: 0,
-                maxX: maxX < 1 ? 1 : maxX,
-                minY: minY,
-                maxY: maxY,
-                borderData: FlBorderData(show: false),
-                gridData: FlGridData(
-                  drawVerticalLine: false,
-                  horizontalInterval: interval,
-                  getDrawingHorizontalLine: (_) => const FlLine(color: _line, strokeWidth: 1),
-                ),
-                titlesData: FlTitlesData(
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 34,
-                      interval: interval,
-                      getTitlesWidget: (v, m) => Text(v.round().toString(), style: const TextStyle(fontSize: 10, color: _muted)),
-                    ),
-                  ),
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 26,
-                      interval: 2,
-                      getTitlesWidget: (v, m) => Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(_md(start.add(Duration(days: v.round()))),
-                            style: const TextStyle(fontSize: 10, color: _muted)),
-                      ),
-                    ),
-                  ),
-                ),
-                lineBarsData: [
-                  line(actualSpots, _blue),
-                  if (forecastSpots.isNotEmpty) line(forecastSpots, _green, dashed: true),
-                ],
-              ),
-            ),
-          ),
-          if (forecastSpots.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text('The dashed forecast line appears once a forecast has been generated.',
-                  style: TextStyle(fontSize: 11.5, color: _muted)),
-            ),
-        ],
-      );
-    }
+    ]);
     return _Card(
-      title: 'DAILY GALLON DEMAND FORECAST',
+      title: 'DAILY GALLON DEMAND: ACTUAL AND 7-DAY FORECAST',
       child: body,
     );
   }
@@ -649,20 +590,24 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
 
   Widget _accuracyCard(_DashboardData d) {
     final mape = d.mape;
+    // Lewis (1982) MAPE scale: < 10% highly accurate, 10-20% good, 20-50% reasonable, > 50% inaccurate.
     String grade;
     Color gradeColor;
     if (mape == null) {
       grade = 'Not enough data yet';
       gradeColor = _muted;
     } else if (mape < 10) {
-      grade = 'Excellent';
+      grade = 'Highly accurate';
       gradeColor = _green;
     } else if (mape < 20) {
       grade = 'Good';
       gradeColor = const Color(0xFF1D4ED8);
-    } else {
-      grade = 'Needs improvement';
+    } else if (mape < 50) {
+      grade = 'Reasonable';
       gradeColor = Colors.orange.shade800;
+    } else {
+      grade = 'Inaccurate';
+      gradeColor = Colors.red.shade700;
     }
 
     Widget row(String label, String value, {bool last = false}) => Container(
@@ -675,15 +620,16 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
     );
 
     return _Card(
-      title: 'FORECAST ACCURACY (RECENT DAYS)',
+      title: 'FORECAST ACCURACY (LIVE, FINISHED DAYS)',
       leadingIcon: Icons.track_changes,
       child: Column(children: [
         Container(
           decoration: BoxDecoration(border: Border.all(color: _line), borderRadius: BorderRadius.circular(10)),
           child: Column(children: [
-            row('MAE', d.mae == null ? '—' : d.mae!.toStringAsFixed(2)),
-            row('RMSE', d.rmse == null ? '—' : d.rmse!.toStringAsFixed(2)),
-            row('MAPE', mape == null ? '—' : '${mape.toStringAsFixed(2)}%', last: true),
+            row('WAPE', d.wape == null ? '—' : '${d.wape!.toStringAsFixed(1)}%'),
+            row('MAE', d.mae == null ? '—' : '${d.mae!.toStringAsFixed(1)} gal'),
+            row('RMSE', d.rmse == null ? '—' : '${d.rmse!.toStringAsFixed(1)} gal'),
+            row('MAPE', mape == null ? '—' : '${mape.toStringAsFixed(1)}%', last: true),
           ]),
         ),
         const SizedBox(height: 12),
@@ -701,9 +647,10 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
             Text(
               mape == null
                   ? 'Each day\'s forecast is saved and compared with actual sales once the day has passed.'
-                  : 'Based on ${d.pairs.length} day${d.pairs.length == 1 ? '' : 's'} with both a saved forecast and recorded sales. '
-                      'Each date keeps the latest forecast made for it, so this is roughly next-day accuracy. '
-                      'The full model evaluation is in the model_metrics table.',
+                  : 'Based on ${d.pairs.length} finished day${d.pairs.length == 1 ? '' : 's'} with both a saved '
+                  'forecast and recorded sales (${d.modelName}). A day keeps the forecast that was saved before '
+                  'it started. Grade = Lewis (1982) MAPE scale; MAPE leaves out very low days. '
+                  'The test of all 5 models is on the Demand Forecast screen.',
               style: TextStyle(fontSize: 12, color: gradeColor),
             ),
           ]),
@@ -852,27 +799,6 @@ class _Pill extends StatelessWidget {
     decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
     child: Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: fg)),
   );
-}
-
-class _LegendDot extends StatelessWidget {
-  final String label;
-  final Color color;
-  final bool dashed;
-  const _LegendDot(this.label, this.color, {required this.dashed});
-
-  @override
-  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-    Container(width: 14, height: 2, color: color),
-    if (dashed) ...[const SizedBox(width: 2), Container(width: 4, height: 2, color: color)],
-    const SizedBox(width: 4),
-    Container(
-      width: 8,
-      height: 8,
-      decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: color, width: 2), color: Colors.white),
-    ),
-    const SizedBox(width: 6),
-    Text(label, style: const TextStyle(fontSize: 11, color: _muted)),
-  ]);
 }
 
 class _HistoryTable extends StatelessWidget {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/admin_notification_service.dart';
+import '../../services/app_update_service.dart';
 import 'admin_dashboard_tab.dart';
 import 'admin_drawer.dart';
 import 'admin_driver_map_screen.dart';
@@ -37,6 +38,9 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     super.initState();
     AdminNav.tab.value = AdminNav.dashboard; // always start on the dashboard
     AdminNotificationService.instance.start(); // new orders, records, reports
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppUpdateService.instance.checkOnStartup(context);
+    });
   }
 
   @override

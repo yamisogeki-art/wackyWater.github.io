@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://yamisogeki-art.github.io/wackyWater.github.io/sitemap.xml
