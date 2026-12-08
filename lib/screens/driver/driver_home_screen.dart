@@ -7,6 +7,7 @@ import '../../services/driver_location_service.dart';
 import '../../services/driver_notification_service.dart';
 import '../../services/walk_in_outbox.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/driver_online_gate.dart';
 import '../../widgets/stop_badge.dart';
 import 'delivery_details_screen.dart';
 import 'emergency_report_sheet.dart';
@@ -448,18 +449,34 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             const SizedBox(height: 20),
             _deliveriesList(),
             const SizedBox(height: 20),
-            SizedBox(
-              height: 50,
-              child: ElevatedButton.icon(
-                onPressed: () => setState(() => _currentIndex = 1),
-                icon: const Icon(Icons.map_outlined),
-                label: const Text('Start Route Navigation', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            // Blocked while Offline: tapping asks the driver to go Online first.
+            ValueListenableBuilder<bool>(
+              valueListenable: DriverLocationService.driverOnlineState,
+              builder: (context, online, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                SizedBox(
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: () async {
+                      if (!await ensureOnline(context) || !mounted) return;
+                      setState(() => _currentIndex = 1);
+                    },
+                    icon: Icon(online ? Icons.map_outlined : Icons.lock_outline),
+                    label: Text(online ? 'Start Route Navigation' : 'Go Online to start route',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: online ? AppColors.primary : AppColors.textMuted,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
                 ),
-              ),
+                if (!online)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text('You are offline. Delivery navigation opens after you go Online.',
+                        textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                  ),
+              ]),
             ),
           ],
         ),
@@ -472,7 +489,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       case 0:
         return _homeDashboard();
       case 1:
-        return DriverRouteScreen(controller: _stops);
+        return DriverOnlineGate(child: DriverRouteScreen(controller: _stops));
       case 2:
         return const DriverTransactionRecordsTab();
       case 3:

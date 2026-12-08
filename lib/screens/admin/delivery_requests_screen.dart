@@ -123,6 +123,29 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
 
   bool _assignable(Map<String, dynamic> o) => o['status'] == 'pending' || o['status'] == 'assigned';
 
+  /// The driver who already has ALL of these orders (none pending, every
+  /// assignable order assigned to the same driver), else null.
+  String? _soleDriver(List<Map<String, dynamic>> orders) {
+    final a = orders.where(_assignable).toList();
+    if (a.isEmpty || a.any((o) => o['status'] == 'pending')) return null;
+    final ids = a.map((o) => o['driver_id'] as String?).toSet();
+    return ids.length == 1 ? ids.first : null;
+  }
+
+  /// Button state for assigning [orders] to [driverId]:
+  ///  - nothing chosen          -> "Assign", disabled
+  ///  - already all with driver -> "Assigned", locked (disabled)
+  ///  - some with another driver-> "Reassign to [name]", enabled
+  ///  - otherwise (pending)     -> "Assign to [name]", enabled
+  ({String text, bool locked, bool reassign}) _assignState(List<Map<String, dynamic>> orders, String? driverId) {
+    if (driverId == null) return (text: 'Assign', locked: false, reassign: false);
+    if (_soleDriver(orders) == driverId) return (text: 'Assigned', locked: true, reassign: false);
+    final movesOthers = orders.any((o) => o['status'] == 'assigned' && o['driver_id'] != driverId);
+    return movesOthers
+        ? (text: 'Reassign to ${_driverName(driverId)}', locked: false, reassign: true)
+        : (text: 'Assign to ${_driverName(driverId)}', locked: false, reassign: false);
+  }
+
   Future<void> _assign({
     required List<Map<String, dynamic>> orders,
     required String driverId,
@@ -330,12 +353,9 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
       if (inTransit > 0) '$inTransit on the way',
     ];
 
-    // The button assigns the pending orders; its label says to whom.
-    final hasPending = orders.any((o) => o['status'] == 'pending');
-    String buttonText = 'Assign';
-    if (effectiveDriverId != null) {
-      buttonText = hasPending ? 'Assign to ${_driverName(effectiveDriverId)}' : 'Re-assign to ${_driverName(effectiveDriverId)}';
-    }
+    // Locked "Assigned" once every order is with the shown driver;
+    // picking a different driver unlocks it as "Reassign".
+    final btn = _assignState(orders, effectiveDriverId);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -405,13 +425,22 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
                           height: 46,
                           child: FilledButton.icon(
                             style: FilledButton.styleFrom(
-                              backgroundColor: effectiveDriverId != null ? const Color(0xFF15803D) : const Color(0xFF0284C7),
+                              backgroundColor: btn.reassign ? const Color(0xFFD97706) : const Color(0xFF0284C7),
+                              // locked "Assigned": stays green so it reads as done, not as an error
+                              disabledBackgroundColor: btn.locked ? const Color(0xFFDCFCE7) : null,
+                              disabledForegroundColor: btn.locked ? const Color(0xFF15803D) : null,
                             ),
-                            onPressed: (_busy || effectiveDriverId == null)
+                            onPressed: (_busy || effectiveDriverId == null || btn.locked)
                                 ? null
                                 : () => _assign(orders: orders, driverId: effectiveDriverId, label: barangay),
-                            icon: Icon(effectiveDriverId != null ? Icons.check_circle : Icons.person_add_alt_1, size: 18),
-                            label: Text(buttonText, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                            icon: Icon(
+                                btn.locked
+                                    ? Icons.lock_outline
+                                    : btn.reassign
+                                        ? Icons.swap_horiz
+                                        : Icons.person_add_alt_1,
+                                size: 18),
+                            label: Text(btn.text, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
                           ),
                         ),
                       ],
@@ -532,17 +561,33 @@ class _DeliveryRequestsScreenState extends State<DeliveryRequestsScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      SizedBox(
-                        height: 46,
-                        child: FilledButton(
-                          onPressed: (_busy || _allDriverId == null || assignableAll.isEmpty)
-                              ? null
-                              : () => _assign(orders: assignableAll, driverId: _allDriverId!, label: 'all barangays'),
-                          child: _busy
-                              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : Text(_allDriverId != null ? 'Assign all to ${_driverName(_allDriverId)}' : 'Assign All', style: const TextStyle(fontWeight: FontWeight.bold)),
-                        ),
-                      ),
+                      Builder(builder: (context) {
+                        final allBtn = _assignState(assignableAll, _allDriverId);
+                        return SizedBox(
+                          height: 46,
+                          child: FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: allBtn.reassign ? const Color(0xFFD97706) : null,
+                              disabledBackgroundColor: allBtn.locked ? const Color(0xFFDCFCE7) : null,
+                              disabledForegroundColor: allBtn.locked ? const Color(0xFF15803D) : null,
+                            ),
+                            onPressed: (_busy || _allDriverId == null || assignableAll.isEmpty || allBtn.locked)
+                                ? null
+                                : () => _assign(orders: assignableAll, driverId: _allDriverId!, label: 'all barangays'),
+                            child: _busy
+                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                : Text(
+                                    _allDriverId == null
+                                        ? 'Assign All'
+                                        : allBtn.locked
+                                            ? 'Assigned'
+                                            : allBtn.reassign
+                                                ? 'Reassign all to ${_driverName(_allDriverId)}'
+                                                : 'Assign all to ${_driverName(_allDriverId)}',
+                                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                          ),
+                        );
+                      }),
                     ]),
                   ] else
                     const Padding(

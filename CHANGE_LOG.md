@@ -489,3 +489,20 @@ Dec 4-6, 2026. Not real sales. Remove or label before using results in the thesi
   File: lib/screens/customer/order_history_screen.dart.
 - Version 1.5.2+21; APK (arm/arm64), web app, version.json and web/version.json updated.
 - SQL to run: none new (12 and 13 still pending).
+
+### 34. Version 1.5.3+22: driver Online gate; Assign button locks as "Assigned", unlocks as "Reassign" (2026-12-09)
+- **Driver Online gate** (new lib/widgets/driver_online_gate.dart: DriverOnlineGate, ensureOnline,
+  goOnline). While the driver is Offline:
+  - the Route tab shows "You are offline" with a Go Online button instead of the map/stops;
+  - Home's button reads "Go Online to start route" (grey, lock icon) and asks to go Online first;
+  - a stop's Navigate button asks to go Online first and does not open navigation otherwise.
+  Going Online uses the same location start as the Online switch. Viewing a delivery's details,
+  walk-ins, remittance and emergency reports are not blocked.
+  Files: lib/screens/driver/driver_home_screen.dart, lib/screens/driver/driver_route_screen.dart.
+- **Assign Deliveries** (lib/screens/admin/delivery_requests_screen.dart, _soleDriver/_assignState):
+  when every open order of a barangay (or all orders under "Select All") is already assigned to the
+  shown driver, the button is locked and reads "Assigned" (green, lock icon). Choosing a different
+  driver in the dropdown unlocks it as "Reassign to <name>" (orange); choosing the same driver again
+  locks it again. With pending orders it stays "Assign to <name>". After assigning, it locks.
+- Version 1.5.3+22; APK (arm/arm64), web app, version.json and web/version.json updated.
+- SQL to run: none.

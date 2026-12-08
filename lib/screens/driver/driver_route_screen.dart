@@ -11,6 +11,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/stop_badge.dart';
 import 'delivery_details_screen.dart';
 import 'driver_navigation_screen.dart';
+import '../../widgets/driver_online_gate.dart';
 
 class DriverRouteScreen extends StatefulWidget {
   final DriverStopsController controller;
@@ -196,6 +197,8 @@ class _DriverRouteScreenState extends State<DriverRouteScreen> {
   }
 
   Future<void> _startNavigation(DeliveryStop stop) async {
+    // Navigation only while Online (location shared with the station).
+    if (!await ensureOnline(context) || !mounted) return;
     if (stop.latLng == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text("This stop has no map location, so it can't be navigated to.")),
