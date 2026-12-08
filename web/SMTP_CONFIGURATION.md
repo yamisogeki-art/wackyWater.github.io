@@ -6,7 +6,7 @@ This document provides instructions for configuring Gmail SMTP secrets in Supaba
 
 ## 1. Provided SMTP Credentials
 - **`SMTP_USER`**: `montigojabber5@gmail.com`
-- **`SMTP_PASS`**: `qsnnxsqdftqtgypv` (Google App Password)
+- **`SMTP_PASS`**: `<your-16-character-gmail-app-password>` (Google App Password)
 - **`MAIL_FROM_NAME`**: `Wacky Water`
 - **`SMTP_HOST`**: `smtp.gmail.com` (Default)
 - **`SMTP_PORT`**: `465` (SSL, Default)
@@ -24,7 +24,7 @@ This document provides instructions for configuring Gmail SMTP secrets in Supaba
 | Secret Name | Secret Value |
 | :--- | :--- |
 | **`SMTP_USER`** | `montigojabber5@gmail.com` |
-| **`SMTP_PASS`** | `qsnnxsqdftqtgypv` |
+| **`SMTP_PASS`** | `<your-16-character-gmail-app-password>` |
 | **`MAIL_FROM_NAME`** | `Wacky Water` |
 
 6. Click **Save**.
@@ -37,7 +37,7 @@ If you use the Supabase CLI on your command line, run:
 
 ```bash
 supabase secrets set SMTP_USER=montigojabber5@gmail.com
-supabase secrets set SMTP_PASS=qsnnxsqdftqtgypv
+supabase secrets set SMTP_PASS=<your-16-character-gmail-app-password>
 supabase secrets set MAIL_FROM_NAME="Wacky Water"
 ```
 
@@ -49,7 +49,7 @@ The `send-email-otp` Edge Function in `supabase/functions/send-email-otp/index.t
 
 ```typescript
 const user = Deno.env.get("SMTP_USER");       // montigojabber5@gmail.com
-const pass = Deno.env.get("SMTP_PASS");       // qsnnxsqdftqtgypv
+const pass = Deno.env.get("SMTP_PASS");       // <your-16-character-gmail-app-password>
 const fromName = Deno.env.get("MAIL_FROM_NAME") ?? "Wacky Water";
 
 const transporter = nodemailer.createTransport({
