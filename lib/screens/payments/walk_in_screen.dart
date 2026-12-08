@@ -112,9 +112,10 @@ class _WalkInScreenState extends State<WalkInScreen> {
   double _qty = 1;
   double? _tendered; // null = exact amount
   DateTime? _soldAt; // null = now
-  late String _type = widget.initialType;
+  late final String _type = widget.initialType; // fixed: no switching inside the screen
   final Map<String, String> _areas = {kSaleWalkIn: kStationArea, kSaleDirect: kStationArea};
   bool _saving = false;
+  bool _nameMissing = false; // direct delivery: Charge tapped with no name
   int _lastOutboxCount = WalkInOutbox.instance.pending.value.length;
   DateTimeRange? _range = DateRangeFilterBar.lastDays(1); // today
   String? _brgy; // barangay key, null = all
@@ -123,7 +124,8 @@ class _WalkInScreenState extends State<WalkInScreen> {
 
   SupabaseClient get _db => Supabase.instance.client;
   bool get _direct => _type == kSaleDirect;
-  String get _area => _areas[_type]!;
+  // Walk-in sales happen at the station, so there is no location to choose.
+  String get _area => _direct ? _areas[_type]! : kStationArea;
   double get _price => DeliveryFeeService.currentRates.pricePerGallon;
   // Direct delivery: water + the town's delivery fee per gallon (the server uses the same rule).
   double get _fee => _direct ? DeliveryFeeService.currentRates.feeForArea(_area) : 0;
@@ -169,7 +171,7 @@ class _WalkInScreenState extends State<WalkInScreen> {
 
   Future<List<Map<String, dynamic>>> _load() async {
     final uid = _db.auth.currentUser?.id;
-    var q = _db.from(kWalkInTable).select(_walkInCols).eq('created_by', uid ?? '');
+    var q = _db.from(kWalkInTable).select(_walkInCols).eq('created_by', uid ?? '').eq('sale_type', _type);
     if (_range != null) {
       q = q.gte('sold_at', rangeStartUtc(_range!)).lt('sold_at', rangeEndExclusiveUtc(_range!));
     }
@@ -281,6 +283,13 @@ class _WalkInScreenState extends State<WalkInScreen> {
   }
 
   Future<void> _charge() async {
+    if (_direct && _name.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Enter the customer name for a direct delivery.'),
+        backgroundColor: Colors.red,
+      ));
+      return;
+    }
     final total = _total;
     final cash = _cash;
     final short = cash + 0.005 < total;
@@ -380,15 +389,17 @@ class _WalkInScreenState extends State<WalkInScreen> {
             const SizedBox(height: 12),
             _register(),
             const SizedBox(height: 28),
-            const Text('My walk-in sales and direct deliveries',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            Text(_direct ? 'My direct deliveries' : 'My walk-in sales',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 8),
             DateRangeFilterBar(range: _range, onChanged: (r) {
               _range = r;
               _reload();
             }),
-            const SizedBox(height: 8),
-            BarangayFilter(areas: serviceableAreas, value: _brgy, onChanged: (v) => setState(() => _brgy = v)),
+            if (_direct) ...[
+              const SizedBox(height: 8),
+              BarangayFilter(areas: serviceableAreas, value: _brgy, onChanged: (v) => setState(() => _brgy = v)),
+            ],
             const SizedBox(height: 8),
             _WalkInList(future: _future, barangay: _brgy),
           ],
@@ -454,18 +465,13 @@ class _WalkInScreenState extends State<WalkInScreen> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22), boxShadow: AppColors.softShadow),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // ---- 0. Kind of sale
-        SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: kSaleWalkIn, icon: Icon(Icons.storefront_outlined), label: Text('Walk-in')),
-            ButtonSegment(value: kSaleDirect, icon: Icon(Icons.local_shipping_outlined), label: Text('Direct delivery')),
-          ],
-          selected: {_type},
-          onSelectionChanged: (v) => setState(() {
-            _type = v.first;
-            _tendered = null;
-          }),
-        ),
+        // ---- 0. Kind of sale (fixed by the button the driver tapped)
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(_direct ? Icons.local_shipping_outlined : Icons.storefront_outlined, color: AppColors.deepOcean),
+          const SizedBox(width: 8),
+          Text(_direct ? 'Direct delivery' : 'Walk-in',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.deepOcean)),
+        ]),
         if (_direct)
           const Padding(
             padding: EdgeInsets.only(top: 6),
@@ -556,18 +562,33 @@ class _WalkInScreenState extends State<WalkInScreen> {
 
         // ---- 5. Where / when / who (pre-filled, rarely changed)
         Wrap(spacing: 8, runSpacing: 8, children: [
-          ActionChip(
-            avatar: const Icon(Icons.place_outlined, size: 18),
-            label: Text(_area.split(',').first, overflow: TextOverflow.ellipsis),
-            onPressed: _pickArea,
-          ),
+          if (_direct)
+            ActionChip(
+              avatar: const Icon(Icons.place_outlined, size: 18),
+              label: Text(_area.split(',').first, overflow: TextOverflow.ellipsis),
+              onPressed: _pickArea,
+            ),
           ActionChip(
             avatar: const Icon(Icons.schedule, size: 18),
             label: Text(local == null ? 'Now' : '${formatShortDate(local)} ${formatTime12(local)}'),
             onPressed: _pickDateTime,
           ),
         ]),
-        Theme(
+        if (_direct) ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: _name,
+            textCapitalization: TextCapitalization.words,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Customer name *',
+              helperText: 'Required for a direct delivery',
+              isDense: true,
+              errorText: _nameMissing && _name.text.trim().isEmpty ? 'Enter the customer name' : null,
+            ),
+          ),
+          const SizedBox(height: 8),
+        ] else Theme(
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
             tilePadding: EdgeInsets.zero,
@@ -592,7 +613,10 @@ class _WalkInScreenState extends State<WalkInScreen> {
               backgroundColor: short ? AppColors.warnStrong : AppColors.successGreen,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
             ),
-            onPressed: _saving || _price <= 0 ? null : _charge,
+            onPressed: _saving || _price <= 0 ? null : () {
+              if (_direct && _name.text.trim().isEmpty) setState(() => _nameMissing = true);
+              _charge();
+            },
             icon: _saving
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                 : const Icon(Icons.point_of_sale, size: 26),

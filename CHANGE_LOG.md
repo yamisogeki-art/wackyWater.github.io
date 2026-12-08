@@ -456,3 +456,29 @@ Dec 4-6, 2026. Not real sales. Remove or label before using results in the thesi
   the admin Sales Report and QR receiving in this version show errors.
 - SQL to run: supabase/12_sales_report_and_qr_only.sql, then supabase/13_model_backtest_days.sql,
   then the forecast once.
+
+### 32. Version 1.5.1+20: Add driver fix, forecast key message, separate Walk-in / Direct delivery, no filters in Order History (2026-12-09)
+- **FIX Add driver:** the deployed create-driver Edge Function answered 400 "email and full_name are
+  required" because the app sent `fullName`. The app now sends `full_name` (and `fullName`,
+  `vehicle_type`/`vehicle` for older versions), lower-cases the email, saves vehicle and phone on the
+  new profile afterwards if the function returns the id, and shows only the server's message
+  instead of "minified:a_6(status: 400, ...)". File: lib/screens/admin/admin_drivers_screen.dart.
+  (The create-driver source is not in this repo; only its answer was used.)
+- **FIX "Forecast server key not set":** builds without FORECAST_API_KEY (web app, current APK; the
+  Render server is not deployed) no longer show a red error. Demand Forecast's "Run new forecast"
+  opens a note that forecasts come from the forecasting program (nightly job or
+  `python wacky_forecast.py`); the dashboard's refresh just reloads saved forecasts.
+  Files: lib/services/forecast_service.dart (canRunFromApp, notRunnableHere),
+  lib/screens/admin/model_forecast_screen.dart, lib/screens/admin/admin_dashboard_tab.dart.
+- "Days compared 1" on Demand Forecast is not a code bug: it changes once supabase/13 is run and the
+  forecast is run once (day-by-day test from Nov 3).
+- **Walk-in / Direct delivery:** the Walk-in | Direct delivery switch is removed; the screen shows only
+  the kind the driver tapped (title + icon). Direct delivery: customer name is required (field always
+  shown, Charge refuses without it), barangay chip kept. Walk-in: location chip removed (area is
+  always the station, Libertad (Poblacion), Tungawan); name stays optional. Each list shows only its
+  own kind of sale; barangay filter only on Direct delivery. File: lib/screens/payments/walk_in_screen.dart.
+- **Customer Order History:** barangay and date filters removed; all the customer's orders are shown.
+  File: lib/screens/customer/order_history_screen.dart.
+- Version 1.5.1+20 (pubspec.yaml, settings_screen.dart); APK (arm/arm64, 85.7 MB), web app,
+  version.json and web/version.json updated.
+- SQL to run: none new (12 and 13 still pending).

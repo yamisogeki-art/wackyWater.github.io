@@ -536,6 +536,17 @@ class _ModelForecastScreenState extends State<ModelForecastScreen> with SingleTi
   }
 
   Future<void> _runForecast() async {
+    if (!svc.ForecastService.canRunFromApp) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Run new forecast'),
+          content: const Text(svc.ForecastService.notRunnableHere),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+        ),
+      );
+      return;
+    }
     setState(() => _running = true);
     try {
       await svc.ForecastService().triggerServerForecast();

@@ -157,6 +157,16 @@ class ForecastService {
   /// Asks the server to run the model. Training can take minutes, so a timeout
   /// here does not mean it failed: the new forecast appears after a reload.
   /// The best setup is a scheduled nightly run on the server.
+  /// False when the app was built without FORECAST_API_KEY (for example the
+  /// web app): then the app cannot start a forecast, the forecasting program
+  /// (nightly job or `python wacky_forecast.py`) makes new ones instead.
+  static bool get canRunFromApp => forecastApiKey.isNotEmpty;
+
+  static const String notRunnableHere =
+      'This version of the app cannot start a forecast itself. New forecasts are made by the '
+      'forecasting program (the nightly job, or "python wacky_forecast.py" on the computer); '
+      'they appear here after you refresh.';
+
   Future<void> triggerServerForecast() async {
     if (forecastApiKey.isEmpty) {
       throw Exception('Forecast server key not set. Build the app with --dart-define=FORECAST_API_KEY=...');

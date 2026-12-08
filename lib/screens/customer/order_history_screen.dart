@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 import '../../services/translations.dart';
-import '../payments/barangay_filter.dart';
-import '../payments/date_range_filter_bar.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/format.dart';
@@ -21,8 +19,6 @@ class OrderHistoryScreen extends StatefulWidget {
 
 class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
   late final Stream<Rows> _historyStream;
-  DateTimeRange? _range; // null = all dates
-  String? _brgy; // barangay key, null = all
   late final Stream<Rows> _transactionsStream;
 
   @override
@@ -206,10 +202,8 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
               }
 
               final allHistory = orderSnapshot.data ?? <Map<String, dynamic>>[];
-              final history = allHistory
-                  .where((o) => DateRangeFilterBar.contains(_range, DateTime.tryParse('${o['requested_at']}')?.toLocal()))
-                  .where((o) => matchesBarangay(_brgy, o['area'] as String?))
-                  .toList();
+              // No filters on this page: a customer sees all of their orders.
+              final history = allHistory;
               // If the transactions stream errors, we simply fall back to
               // the order's own total or an estimate.
               final transactions = txSnapshot.data ?? <Map<String, dynamic>>[];
@@ -224,16 +218,8 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
               }
 
               return Column(children: [
-  Padding(
-    padding: EdgeInsets.fromLTRB(20, 20, 20, 4),
-    child: Column(children: [
-      DateRangeFilterBar(range: _range, onChanged: (r) => setState(() => _range = r)),
-      SizedBox(height: 8),
-      BarangayFilter(areas: allHistory.map((o) => o['area'] as String?), value: _brgy, onChanged: (v) => setState(() => _brgy = v)),
-    ]),
-  ),
-  Expanded(child: history.isEmpty ? Center(child: Text(tr('No orders match these filters.'))) : ListView.separated(
-                padding: EdgeInsets.fromLTRB(20, 8, 20, 16),
+  Expanded(child: ListView.separated(
+                padding: EdgeInsets.fromLTRB(20, 16, 20, 16),
                 itemCount: history.length,
                 separatorBuilder: (context, index) =>
                 Divider(height: 1, color: AppColors.border),

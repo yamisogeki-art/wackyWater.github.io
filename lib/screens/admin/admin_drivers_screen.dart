@@ -342,14 +342,22 @@ class _CreateDriverSheetState extends State<_CreateDriverSheet> {
 
     try {
       final supabase = Supabase.instance.client;
+      final name = _nameC.text.trim();
+      final email = _emailC.text.trim().toLowerCase();
+      final phone = _phoneC.text.trim().isEmpty ? null : _phoneC.text.trim();
+      // The deployed create-driver function reads snake_case names
+      // (it answered "email and full_name are required" to fullName).
+      // Both spellings are sent so either version of the function works.
       final res = await supabase.functions.invoke(
         'create-driver',
         body: {
-          'fullName': _nameC.text.trim(),
-          'email': _emailC.text.trim(),
-          'phone': _phoneC.text.trim().isEmpty ? null : _phoneC.text.trim(),
+          'full_name': name,
+          'fullName': name,
+          'email': email,
+          'phone': phone,
           'password': _passC.text,
           'vehicle': _selectedVehicle,
+          'vehicle_type': _selectedVehicle,
         },
       );
 
@@ -361,11 +369,36 @@ class _CreateDriverSheetState extends State<_CreateDriverSheet> {
         throw Exception(err);
       }
 
+      // Make sure the vehicle and phone are saved even if the function
+      // ignored them (admins may update profiles; see the Edit dialog).
+      final newId = data is Map
+          ? (data['user_id'] ?? data['id'] ?? (data['user'] is Map ? data['user']['id'] : null))
+          : null;
+      if (newId != null) {
+        try {
+          await supabase.from('profiles').update({
+            'vehicle': _selectedVehicle,
+            if (phone != null) 'phone': phone,
+          }).eq('id', newId.toString());
+        } catch (e) {
+          debugPrint('create-driver: saving vehicle failed: $e');
+        }
+      }
+
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
+      // FunctionException (non-200 from the function) prints as
+      // "minified:...(status: 400, details: {...})" on the web; show only its message.
+      var msg = friendlyError(e);
+      if (e is FunctionException) {
+        final d = e.details;
+        msg = (d is Map && d['error'] != null)
+            ? d['error'].toString()
+            : 'Server answered ${e.status}${e.reasonPhrase == null || e.reasonPhrase!.isEmpty ? '' : ' ${e.reasonPhrase}'}';
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: Colors.red.shade700, content: Text('Error creating driver: ${friendlyError(e)}')),
+          SnackBar(backgroundColor: Colors.red.shade700, content: Text('Error creating driver: $msg')),
         );
       }
     } finally {

@@ -1,15 +1,14 @@
 {
-  "version": "1.5.0+19",
-  "version_code": 19,
-  "version_name": "1.5.0",
+  "version": "1.5.1+20",
+  "version_code": 20,
+  "version_name": "1.5.1",
   "download_url": "https://yamisogeki-art.github.io/wackyWater.github.io/app-release.apk",
   "release_notes": [
-    "Clearer Register and Log In buttons; Terms and Conditions must be accepted before signing up",
-    "One Sales Report for app orders, direct orders and walk-ins",
-    "Admin receives driver cash only by scanning the driver's QR code",
-    "Dashboard shows the rank-1 forecast model and a model ranking (WAPE, MAE, RMSE, MAPE)",
-    "Every model is compared on the same days, from November 3, 2026",
-    "Damaged gallons can be recorded for direct-order customers; walk-ins show the Refiller"
+    "Fixed: Add driver error (email and full_name are required)",
+    "Fixed: no more 'Forecast server key not set' error; the button explains how forecasts are made",
+    "Direct delivery and Walk-in now open as separate screens; customer name required for direct delivery",
+    "Walk-in no longer asks for a location (sold at the station)",
+    "Customer order history shows all orders, no filters"
   ],
   "mandatory": false
 }

@@ -186,6 +186,16 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   }
 
   Future<void> _runForecast({bool silent = false}) async {
+    if (!ForecastService.canRunFromApp) {
+      // No server key in this build: just reload the saved forecasts.
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(ForecastService.notRunnableHere)),
+        );
+      }
+      await _reload();
+      return;
+    }
     if (mounted) setState(() => _refreshing = true);
     try {
       await _service.triggerServerForecast();
