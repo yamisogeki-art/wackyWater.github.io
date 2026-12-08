@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/format.dart';
 import '../../widgets/water_ripple_scaffold.dart';
+import '../payments/date_range_filter_bar.dart';
 import '../../constants/pricing.dart';
 import '../../services/delivery_fee_service.dart';
 import '../../utils/validators.dart';
@@ -19,6 +20,7 @@ class OrderHistoryScreen extends StatefulWidget {
 
 class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
   late final Stream<Rows> _historyStream;
+  DateTimeRange? _range; // null = all dates
   late final Stream<Rows> _transactionsStream;
 
   @override
@@ -202,8 +204,10 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
               }
 
               final allHistory = orderSnapshot.data ?? <Map<String, dynamic>>[];
-              // No filters on this page: a customer sees all of their orders.
-              final history = allHistory;
+              // Only a date filter on this page (no barangay filter).
+              final history = allHistory
+                  .where((o) => DateRangeFilterBar.contains(_range, DateTime.tryParse('${o['requested_at']}')?.toLocal()))
+                  .toList();
               // If the transactions stream errors, we simply fall back to
               // the order's own total or an estimate.
               final transactions = txSnapshot.data ?? <Map<String, dynamic>>[];
@@ -218,8 +222,12 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
               }
 
               return Column(children: [
-  Expanded(child: ListView.separated(
-                padding: EdgeInsets.fromLTRB(20, 16, 20, 16),
+  Padding(
+    padding: EdgeInsets.fromLTRB(20, 20, 20, 4),
+    child: DateRangeFilterBar(range: _range, onChanged: (r) => setState(() => _range = r)),
+  ),
+  Expanded(child: history.isEmpty ? Center(child: Text(tr('No orders match these filters.'))) : ListView.separated(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 16),
                 itemCount: history.length,
                 separatorBuilder: (context, index) =>
                 Divider(height: 1, color: AppColors.border),

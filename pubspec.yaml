@@ -1,7 +1,7 @@
 name: final1
 description: WackySmart water delivery app (customer, driver and admin) with role-based routing.
 publish_to: 'none'
-version: 1.5.1+20   # keep kAppVersion in lib/screens/customer/settings_screen.dart in step
+version: 1.5.2+21   # keep kAppVersion in lib/screens/customer/settings_screen.dart in step
 
 environment:
   # Color.withValues needs Flutter 3.27+ (Dart 3.6). DropdownButtonFormField(initialValue:)

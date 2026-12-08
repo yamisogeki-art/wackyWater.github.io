@@ -482,3 +482,10 @@ Dec 4-6, 2026. Not real sales. Remove or label before using results in the thesi
 - Version 1.5.1+20 (pubspec.yaml, settings_screen.dart); APK (arm/arm64, 85.7 MB), web app,
   version.json and web/version.json updated.
 - SQL to run: none new (12 and 13 still pending).
+
+### 33. Version 1.5.2+21: date filter back in Customer Order History (2026-12-09)
+- The date filter (DateRangeFilterBar) is back on the customer's Order History; the barangay
+  filter stays removed. "No orders match these filters." shows when no order is in the chosen dates.
+  File: lib/screens/customer/order_history_screen.dart.
+- Version 1.5.2+21; APK (arm/arm64), web app, version.json and web/version.json updated.
+- SQL to run: none new (12 and 13 still pending).
