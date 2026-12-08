@@ -8,8 +8,12 @@ import 'admin_drawer.dart';
 import '../payments/barangay_filter.dart';
 import '../payments/date_range_filter_bar.dart';
 
-/// Admin screen for reviewing and editing driver-submitted water sales records
-/// and managing historical gallon logs in `gallon_logs`.
+/// Admin Sales / Reports: ONE list of every sale of a day (view `sales_report`,
+/// supabase/12_sales_report_and_qr_only.sql): app orders, direct orders and walk-ins,
+/// with expected and collected money. This replaces the separate Transactions Ledger.
+/// Second tab: historical gallon logs (`gallon_logs`).
+/// App-order rows can be corrected here; walk-in and direct-order rows are locked
+/// (append-only, confirmed through the QR remittance).
 class DailyTransactionsScreen extends StatefulWidget {
   const DailyTransactionsScreen({super.key});
 
@@ -20,8 +24,20 @@ class DailyTransactionsScreen extends StatefulWidget {
 class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   double get _purifiedPrice => DeliveryFeeService.currentRates.pricePerGallon;
 
-  late final Stream<List> _transactionsStream;
   late final Stream<List> _gallonLogsStream;
+  late Future<List<Map<String, dynamic>>> _dayFuture;
+  String _source = 'all'; // all | app_order | direct_order | walk_in
+
+  static const _sourceLabels = {
+    'app_order': 'App order',
+    'direct_order': 'Direct order',
+    'walk_in': 'Walk-in',
+  };
+  static const _sourceColors = {
+    'app_order': (Color(0xFFE0F2FE), Color(0xFF0369A1)),
+    'direct_order': (Color(0xFFEDE9FE), Color(0xFF6D28D9)),
+    'walk_in': (Color(0xFFFEF3C7), Color(0xFFB45309)),
+  };
   List _customers = [];
   List _driversList = [];
 
@@ -44,11 +60,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   @override
   void initState() {
     super.initState();
-    _transactionsStream = Supabase.instance.client
-        .from('customer_transactions')
-        .stream(primaryKey: ['id'])
-        .order('transaction_date', ascending: false);
-
+    _dayFuture = _loadDay();
     _gallonLogsStream = Supabase.instance.client
         .from('gallon_logs')
         .stream(primaryKey: ['id'])
@@ -95,6 +107,44 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
       }
     } catch (e) {
       debugPrint('Error loading driver profiles: $e');
+    }
+  }
+
+  /// Every sale of [_day]: app orders, direct orders, walk-ins (+ payments without a sale row).
+  Future<List<Map<String, dynamic>>> _loadDay() async {
+    final rows = await Supabase.instance.client
+        .from('sales_report')
+        .select('*')
+        .eq('sale_date', isoDate(_day))
+        .order('occurred_at', ascending: true)
+        .limit(5000);
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  void _setDay(DateTime d) => setState(() {
+        _day = d;
+        _dayFuture = _loadDay();
+      });
+
+  Future<void> _reloadDay() async {
+    setState(() => _dayFuture = _loadDay());
+    try {
+      await _dayFuture;
+    } catch (_) {}
+  }
+
+  /// Edit / delete work on the app-order row in customer_transactions.
+  Future<void> _withTransaction(Map<String, dynamic> r, Future<void> Function(Map<String, dynamic>) action) async {
+    try {
+      final t = await Supabase.instance.client
+          .from('customer_transactions')
+          .select('*')
+          .eq('id', '${r['record_id']}')
+          .single();
+      await action(Map<String, dynamic>.from(t));
+      await _reloadDay();
+    } catch (e) {
+      _snack('Could not open this record: ${friendlyError(e)}');
     }
   }
 
@@ -768,109 +818,103 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
     }
   }
 
-  Widget _buildDayDataTable(List dayRecords) {
-  return SingleChildScrollView(
-  scrollDirection: Axis.horizontal,
-  child: DataTable(
-  headingRowHeight: 38,
-  dataRowMinHeight: 42,
-  dataRowMaxHeight: 48,
-  headingRowColor: WidgetStateProperty.all(const Color(0xFFE2E8F0)),
-  columnSpacing: 16,
-  horizontalMargin: 12,
-  columns: const [
-  DataColumn(label: Text('Date', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataColumn(label: Text('Time', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataColumn(label: Text('Quantity', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataColumn(label: Text('Total Amount Paid', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataColumn(label: Text('Barangay / Location', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataColumn(label: Text('Driver', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataColumn(label: Text('Gallon Type', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataColumn(label: Text('Customer Type', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataColumn(label: Text('Name', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  ],
-  rows: dayRecords.map((t) {
-  // created_at has the time; transaction_date is only the day.
-  final dateRaw = t['created_at'] ?? t['transaction_date'];
-  DateTime dateVal = DateTime.now();
-  if (dateRaw != null) {
-  dateVal = DateTime.tryParse(dateRaw.toString()) ?? DateTime.now();
+  Widget _sourcePill(String source) {
+    final c = _sourceColors[source] ?? (const Color(0xFFE2E8F0), const Color(0xFF334155));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(color: c.$1, borderRadius: BorderRadius.circular(4)),
+      child: Text(_sourceLabels[source] ?? source,
+          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: c.$2)),
+    );
   }
 
-  final dateFormatted = '${dateVal.month}/${dateVal.day}/${dateVal.year}';
-  final timeFormatted = formatTime12(dateVal);
+  String _moneyStatus(Map<String, dynamic> r) => switch ('${r['money_status']}') {
+        'paid' => 'Paid',
+        'unpaid' => 'Unpaid',
+        'remitted' => 'Remitted',
+        'not_remitted' => 'Not yet remitted',
+        _ => '',
+      };
 
-  final customerId = t['customer_id']?.toString();
-  final rawName = t['customer_name']?.toString();
-  final name = (rawName != null && rawName.trim().isNotEmpty)
-  ? rawName.trim()
-      : _nameFor(customerId);
+  Widget _buildDayDataTable(List<Map<String, dynamic>> dayRecords) {
+    const head = TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A));
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: DataTable(
+        headingRowHeight: 38,
+        dataRowMinHeight: 42,
+        dataRowMaxHeight: 48,
+        headingRowColor: WidgetStateProperty.all(const Color(0xFFE2E8F0)),
+        columnSpacing: 16,
+        horizontalMargin: 12,
+        columns: const [
+          DataColumn(label: Text('Time', style: head)),
+          DataColumn(label: Text('Type', style: head)),
+          DataColumn(label: Text('Name', style: head)),
+          DataColumn(label: Text('Quantity', style: head)),
+          DataColumn(label: Text('Expected', style: head)),
+          DataColumn(label: Text('Collected', style: head)),
+          DataColumn(label: Text('Money', style: head)),
+          DataColumn(label: Text('Barangay / Location', style: head)),
+          DataColumn(label: Text('Driver / Refiller', style: head)),
+          DataColumn(label: Text('Actions', style: head)),
+        ],
+        rows: dayRecords.map((r) {
+          final t = DateTime.tryParse('${r['occurred_at']}')?.toLocal();
+          final source = '${r['source']}';
+          final rawName = '${r['customer_name'] ?? ''}'.trim();
+          final name = rawName.isNotEmpty ? rawName : _nameFor(r['customer_id']?.toString());
+          var location = '${r['area'] ?? ''}'.trim();
+          if (location.isEmpty) location = '—';
+          final gallons = (r['gallons'] as num?)?.toDouble() ?? 0.0;
+          final expected = (r['expected_amount'] as num?)?.toDouble() ?? 0.0;
+          final collected = (r['collected_amount'] as num?)?.toDouble() ?? 0.0;
+          final editable = r['record_table'] == 'customer_transactions';
+          final status = _moneyStatus(r);
+          final warn = status == 'Unpaid' || status == 'Not yet remitted';
 
-  final isWalkIn = customerId == null;
-  final customerType = isWalkIn ? 'Walk-in' : 'App Customer';
-
-  final rawOrderType = t['order_type']?.toString() ?? 'refill';
-  final gallonType = rawOrderType == 'exchange' ? 'Exchange' : 'Refill';
-
-  String location = (t['location'] ?? t['area'] ?? '').toString().trim();
-  if (location.isEmpty) location = 'Tungawan';
-
-  final gallonsNum = (t['gallons'] as num?)?.toDouble() ?? 0.0;
-  final totalPaid = _totalOf(t);
-
-  return DataRow(
-  cells: [
-  DataCell(Text(dateFormatted, style: const TextStyle(fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataCell(Text(timeFormatted, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)))),
-  DataCell(Text('${_fmtNum(gallonsNum)} Gal', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
-  DataCell(Text(_money(totalPaid), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Color(0xFF15803D)))),
-  DataCell(Text(location, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155)))),
-  DataCell(Text(_driverNameFor(t['driver_id']?.toString()), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)))),
-  DataCell(Text(gallonType, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF0284C7)))),
-  DataCell(
-  Container(
-  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-  decoration: BoxDecoration(
-  color: isWalkIn ? const Color(0xFFFEF3C7) : const Color(0xFFE0F2FE),
-  borderRadius: BorderRadius.circular(4),
-  ),
-  child: Text(
-  customerType,
-  style: TextStyle(
-  fontSize: 10,
-  fontWeight: FontWeight.bold,
-  color: isWalkIn ? const Color(0xFFB45309) : const Color(0xFF0369A1),
-  ),
-  ),
-  ),
-  ),
-  DataCell(Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A)))),
-  DataCell(
-  Row(
-  mainAxisSize: MainAxisSize.min,
-  children: [
-  IconButton(
-  padding: EdgeInsets.zero,
-  constraints: const BoxConstraints(),
-  icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF0284C7)),
-  onPressed: () => _editTransaction(t),
-  ),
-  const SizedBox(width: 8),
-  IconButton(
-  padding: EdgeInsets.zero,
-  constraints: const BoxConstraints(),
-  icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
-  onPressed: () => _deleteTransaction(t),
-  ),
-  ],
-  ),
-  ),
-  ],
-  );
-  }).toList(),
-  ),
-  );
+          return DataRow(cells: [
+            DataCell(Text(t == null ? '—' : formatTime12(t), style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)))),
+            DataCell(_sourcePill(source)),
+            DataCell(Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A)))),
+            DataCell(Text('${_fmtNum(gallons)} Gal',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFF0F172A)))),
+            DataCell(Text(_money(expected), style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155)))),
+            DataCell(Text(_money(collected),
+                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Color(0xFF15803D)))),
+            DataCell(Text(status,
+                style: TextStyle(
+                    fontSize: 11, fontWeight: FontWeight.w700, color: warn ? Colors.orange.shade800 : const Color(0xFF15803D)))),
+            DataCell(Text(location, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155)))),
+            DataCell(Text(
+                source == 'walk_in'
+                    ? 'Refiller: ${_driverNameFor(r['driver_id']?.toString())}'
+                    : _driverNameFor(r['driver_id']?.toString()),
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)))),
+            DataCell(editable
+                ? Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF0284C7)),
+                      onPressed: () => _withTransaction(r, _editTransaction),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      icon: const Icon(Icons.delete_outline, size: 18, color: Colors.red),
+                      onPressed: () => _withTransaction(r, _deleteTransaction),
+                    ),
+                  ])
+                : const Tooltip(
+                    message: 'Walk-in and direct-order sales are locked (confirmed by QR remittance).',
+                    child: Icon(Icons.lock_outline, size: 16, color: Color(0xFF94A3B8)),
+                  )),
+          ]);
+        }).toList(),
+      ),
+    );
   }
 
   Widget _buildGallonLogsTable(List dayLogs) {
@@ -952,7 +996,7 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   IconButton(
   tooltip: 'Previous day',
   icon: const Icon(Icons.chevron_left),
-  onPressed: () => setState(() => _day = DateTime(_day.year, _day.month, _day.day - 1)),
+  onPressed: () => _setDay(DateTime(_day.year, _day.month, _day.day - 1)),
   ),
   Expanded(
   child: OutlinedButton.icon(
@@ -966,136 +1010,208 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   lastDate: todayLocal(),
   helpText: 'Show the full record of this day',
   );
-  if (picked != null) setState(() => _day = DateTime(picked.year, picked.month, picked.day));
+  if (picked != null) _setDay(DateTime(picked.year, picked.month, picked.day));
   },
   ),
   ),
   IconButton(
   tooltip: 'Next day',
   icon: const Icon(Icons.chevron_right),
-  onPressed: isToday ? null : () => setState(() => _day = DateTime(_day.year, _day.month, _day.day + 1)),
+  onPressed: isToday ? null : () => _setDay(DateTime(_day.year, _day.month, _day.day + 1)),
   ),
   ],
   ),
   );
   }
 
-  Widget _todayTab(List transactions) {
-  final dayStr = isoDate(_day);
-  final isToday = _day == todayLocal();
-  final dayLabel = isToday ? "Today's" : formatShortDate(_day);
-  final dayAll = transactions.where((t) => '${t['transaction_date']}'.startsWith(dayStr)).toList();
-  final today = dayAll.where((t) => matchesBarangay(_dayBrgy, (t['area'] ?? t['location']) as String?)).toList();
+  Widget _summaryCard(List<Map<String, dynamic>> rows) {
+    double g(Iterable<Map<String, dynamic>> l, String k) =>
+        l.fold<double>(0, (s, r) => s + ((r[k] as num?)?.toDouble() ?? 0));
+    Widget line(String label, Iterable<Map<String, dynamic>> l, {bool bold = false}) {
+      final style = TextStyle(fontSize: 12, fontWeight: bold ? FontWeight.w900 : FontWeight.w600, color: const Color(0xFF0F172A));
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          Expanded(flex: 3, child: Text(label, style: style)),
+          Expanded(flex: 2, child: Text('${l.length}', textAlign: TextAlign.right, style: style)),
+          Expanded(flex: 2, child: Text('${_fmtNum(g(l, 'gallons'))} gal', textAlign: TextAlign.right, style: style)),
+          Expanded(flex: 3, child: Text(_money(g(l, 'expected_amount')), textAlign: TextAlign.right, style: style)),
+          Expanded(flex: 3, child: Text(_money(g(l, 'collected_amount')), textAlign: TextAlign.right, style: style)),
+        ]),
+      );
+    }
 
-  final Map<String, List> driverGroups = {};
-  for (final t in today) {
-  final driverId = t['driver_id']?.toString();
-  final driverName = _driverNameFor(driverId);
-  driverGroups.putIfAbsent(driverName, () => []).add(t);
+    const head = TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B));
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
+      ),
+      child: Column(children: [
+        const Row(children: [
+          Expanded(flex: 3, child: Text('TYPE', style: head)),
+          Expanded(flex: 2, child: Text('SALES', textAlign: TextAlign.right, style: head)),
+          Expanded(flex: 2, child: Text('GALLONS', textAlign: TextAlign.right, style: head)),
+          Expanded(flex: 3, child: Text('EXPECTED', textAlign: TextAlign.right, style: head)),
+          Expanded(flex: 3, child: Text('COLLECTED', textAlign: TextAlign.right, style: head)),
+        ]),
+        const Divider(height: 12),
+        for (final e in _sourceLabels.entries) line(e.value, rows.where((r) => r['source'] == e.key)),
+        const Divider(height: 12),
+        line('Total', rows, bold: true),
+      ]),
+    );
   }
 
-  final totalGal = today.fold<double>(0, (s, t) => s + (t['gallons'] as num).toDouble());
-  final totalCash = today.fold<double>(0, (s, t) => s + _totalOf(t));
+  Widget _todayTab() {
+    final isToday = _day == todayLocal();
+    final dayLabel = isToday ? "Today's" : formatShortDate(_day);
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _dayFuture,
+      builder: (context, snap) {
+        final head = <Widget>[_dayNavigator()];
+        if (snap.connectionState != ConnectionState.done) {
+          return ListView(children: [...head, const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()))]);
+        }
+        if (snap.hasError) {
+          final msg = friendlyError(snap.error);
+          return RefreshIndicator(
+            onRefresh: _reloadDay,
+            child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
+              ...head,
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  msg.contains('sales_report')
+                      ? 'The sales report needs the database update: run supabase/12_sales_report_and_qr_only.sql '
+                          'in the Supabase SQL Editor.\n\n$msg'
+                      : 'Could not load sales: $msg',
+                  style: TextStyle(color: Colors.red.shade700),
+                ),
+              ),
+            ]),
+          );
+        }
+        final dayAll = snap.data ?? const <Map<String, dynamic>>[];
+        final inBrgy = dayAll.where((r) => matchesBarangay(_dayBrgy, r['area'] as String?)).toList();
+        final today = _source == 'all' ? inBrgy : inBrgy.where((r) => r['source'] == _source).toList();
 
-  return ListView(
-  padding: const EdgeInsets.only(bottom: 24, top: 8),
-  children: [
-  _dayNavigator(),
-  Padding(
-  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-  child: BarangayFilter(
-  areas: dayAll.map((t) => (t['area'] ?? t['location']) as String?),
-  value: _dayBrgy,
-  onChanged: (v) => setState(() => _dayBrgy = v),
-  ),
-  ),
-  _SectionHeader("$dayLabel Driver Records (${today.length} Sales • ${_fmtNum(totalGal)} Gal • ${_money(totalCash)})"),
-  if (today.isEmpty)
-  Padding(
-  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-  child: Text(isToday ? 'No driver sales recorded yet today.' : 'No driver sales recorded on this day.'),
-  )
-  else
-  ...driverGroups.entries.map((entry) {
-  final driverName = entry.key;
-  final driverRecords = entry.value;
-  final isCollapsed = _collapsedDriverGroups.contains(driverName);
-  final dGal = driverRecords.fold<double>(0, (s, t) => s + (t['gallons'] as num).toDouble());
-  final dCash = driverRecords.fold<double>(0, (s, t) => s + _totalOf(t));
-  final dAreas = driverRecords.map((t) => '${t['area'] ?? t['location'] ?? ''}'.trim()).where((a) => a.isNotEmpty).toSet();
+        final Map<String, List<Map<String, dynamic>>> driverGroups = {};
+        for (final r in today) {
+          driverGroups.putIfAbsent(_driverNameFor(r['driver_id']?.toString()), () => []).add(r);
+        }
+        double sum(List<Map<String, dynamic>> l, String k) =>
+            l.fold<double>(0, (s, r) => s + ((r[k] as num?)?.toDouble() ?? 0));
 
-  return Container(
-  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-  decoration: BoxDecoration(
-  color: Colors.white,
-  borderRadius: BorderRadius.circular(14),
-  border: Border.all(color: const Color(0xFFCBD5E1)),
-  boxShadow: const [BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2))],
-  ),
-  child: Column(
-  crossAxisAlignment: CrossAxisAlignment.start,
-  children: [
-  InkWell(
-  borderRadius: BorderRadius.vertical(
-  top: const Radius.circular(14),
-  bottom: Radius.circular(isCollapsed ? 14 : 0),
-  ),
-  onTap: () {
-  setState(() {
-  if (isCollapsed) {
-  _collapsedDriverGroups.remove(driverName);
-  } else {
-  _collapsedDriverGroups.add(driverName);
-  }
-  });
-  },
-  child: Container(
-  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-  decoration: BoxDecoration(
-  color: const Color(0xFF0F172A),
-  borderRadius: BorderRadius.vertical(
-  top: const Radius.circular(14),
-  bottom: Radius.circular(isCollapsed ? 14 : 0),
-  ),
-  ),
-  child: Row(
-  children: [
-  const Icon(Icons.person_pin, color: Colors.white, size: 22),
-  const SizedBox(width: 8),
-  Expanded(
-  child: Column(
-  crossAxisAlignment: CrossAxisAlignment.start,
-  children: [
-  Text(
-  driverName,
-  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.white),
-  ),
-  Text(
-  '${driverRecords.length} Sales • ${_fmtNum(dGal)} Gal • ${_money(dCash)}',
-  style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-  ),
-  Text(
-  'Barangay: ${dAreas.isEmpty ? 'Not set' : dAreas.join(', ')}',
-  style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1)),
-  ),
-  ],
-  ),
-  ),
-  Icon(
-  isCollapsed ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_up_rounded,
-  color: Colors.white,
-  ),
-  ],
-  ),
-  ),
-  ),
-  if (!isCollapsed) _buildDayDataTable(driverRecords),
-  ],
-  ),
-  );
-  }),
-  ],
-  );
+        return RefreshIndicator(
+          onRefresh: _reloadDay,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 24, top: 8),
+            children: [
+              ...head,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: BarangayFilter(
+                  areas: dayAll.map((r) => r['area'] as String?),
+                  value: _dayBrgy,
+                  onChanged: (v) => setState(() => _dayBrgy = v),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Wrap(spacing: 8, children: [
+                  for (final e in {'all': 'All', ..._sourceLabels}.entries)
+                    ChoiceChip(
+                      label: Text(e.value),
+                      selected: _source == e.key,
+                      onSelected: (_) => setState(() => _source = e.key),
+                    ),
+                ]),
+              ),
+              _summaryCard(inBrgy),
+              _SectionHeader("$dayLabel sales (${today.length} • ${_fmtNum(sum(today, 'gallons'))} Gal • "
+                  "${_money(sum(today, 'collected_amount'))} collected)"),
+              if (today.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Text(isToday ? 'No sales recorded yet today.' : 'No sales recorded on this day.'),
+                )
+              else
+                ...driverGroups.entries.map((entry) {
+                  final driverName = entry.key;
+                  final driverRecords = entry.value;
+                  final isCollapsed = _collapsedDriverGroups.contains(driverName);
+                  final dAreas = driverRecords.map((t) => '${t['area'] ?? ''}'.trim()).where((a) => a.isNotEmpty).toSet();
+                  final counts = [
+                    for (final e in _sourceLabels.entries)
+                      if (driverRecords.any((r) => r['source'] == e.key))
+                        '${driverRecords.where((r) => r['source'] == e.key).length} ${e.value.toLowerCase()}',
+                  ].join(', ');
+
+                  return Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                      boxShadow: const [BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2))],
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      InkWell(
+                        borderRadius: BorderRadius.vertical(
+                          top: const Radius.circular(14),
+                          bottom: Radius.circular(isCollapsed ? 14 : 0),
+                        ),
+                        onTap: () => setState(() {
+                          if (isCollapsed) {
+                            _collapsedDriverGroups.remove(driverName);
+                          } else {
+                            _collapsedDriverGroups.add(driverName);
+                          }
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0F172A),
+                            borderRadius: BorderRadius.vertical(
+                              top: const Radius.circular(14),
+                              bottom: Radius.circular(isCollapsed ? 14 : 0),
+                            ),
+                          ),
+                          child: Row(children: [
+                            const Icon(Icons.person_pin, color: Colors.white, size: 22),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(driverName,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.white)),
+                                Text(
+                                  '${driverRecords.length} Sales ($counts) • ${_fmtNum(sum(driverRecords, 'gallons'))} Gal • '
+                                  '${_money(sum(driverRecords, 'collected_amount'))}',
+                                  style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                                ),
+                                Text('Barangay: ${dAreas.isEmpty ? 'Not set' : dAreas.join(', ')}',
+                                    style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1))),
+                              ]),
+                            ),
+                            Icon(isCollapsed ? Icons.keyboard_arrow_down_rounded : Icons.keyboard_arrow_up_rounded,
+                                color: Colors.white),
+                          ]),
+                        ),
+                      ),
+                      if (!isCollapsed) _buildDayDataTable(driverRecords),
+                    ]),
+                  );
+                }),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Widget _allRecordsTab(List allLogs) {
@@ -1362,28 +1478,17 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   child: Scaffold(
   drawer: const AdminDrawer(selected: AdminNav.sales),
   appBar: AppBar(
-  title: const Text('Sales Records'),
+  title: const Text('Sales Report'),
   bottom: const TabBar(
   tabs: [
-  Tab(text: 'By day'),
+  Tab(text: 'All sales by day'),
   Tab(text: 'Gallon Logs'),
   ],
   ),
   ),
-  body: StreamBuilder<List>(
-  stream: _transactionsStream,
-  builder: (context, txSnap) {
-  if (txSnap.connectionState == ConnectionState.waiting && !txSnap.hasData) {
-  return const Center(child: CircularProgressIndicator());
-  }
-  if (txSnap.hasError) {
-  return Center(child: Text('Error loading transactions: ${friendlyError(txSnap.error)}'));
-  }
-  final transactions = txSnap.data ?? [];
-
-  return TabBarView(
+  body: TabBarView(
   children: [
-  _todayTab(transactions),
+  _todayTab(),
   StreamBuilder<List>(
   stream: _gallonLogsStream,
   builder: (context, logSnap) {
@@ -1397,8 +1502,6 @@ class _DailyTransactionsScreenState extends State<DailyTransactionsScreen> {
   },
   ),
   ],
-  );
-  },
   ),
   ),
   );

@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r forecasting/requirements.txt tensorflow-cpu
-      - run: python forecasting/wacky_forecast.py --primary lstm --out forecast_output
+      - run: python forecasting/wacky_forecast.py --primary auto --out forecast_output
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}

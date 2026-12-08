@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'date_range_filter_bar.dart';
+import 'scan_remittance_screen.dart';
 import 'schema_config.dart';
 
 /// Owner dashboard: Expected vs Collected vs Remitted, who has paid, and what each driver
-/// still has to hand over. Payments are recorded by the drivers (at delivery or in
-/// Collections); remittances are recorded here by the admin. Nothing can be edited or deleted.
+/// still has to hand over. Payments are recorded by the drivers; remittances are recorded only
+/// by scanning the driver's QR (no manual Receive button). Nothing can be edited or deleted.
 class AdminPaymentsScreen extends StatefulWidget {
   const AdminPaymentsScreen({super.key});
 
@@ -85,59 +86,18 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
 
   void _reload() => setState(() => _future = _load());
 
-  Future<void> _recordRemittance(String driverId, _Bal bal) async {
-    final amountCtrl = TextEditingController(text: bal.outstanding.toStringAsFixed(2));
-    final noteCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('Remittance from ${bal.name}'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('Still to hand over: ${peso(bal.outstanding)}', style: const TextStyle(fontSize: 12, color: Colors.grey)),
-          const SizedBox(height: 12),
-          TextField(
-            controller: amountCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Amount received ₱', border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 12),
-          TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Note (optional)', border: OutlineInputBorder())),
-          const SizedBox(height: 8),
-          const Text('Saved with the current time. It cannot be edited or deleted.', style: TextStyle(fontSize: 11, color: Colors.grey)),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Record')),
-        ],
-      ),
-    );
-    final amount = double.tryParse(amountCtrl.text.trim());
-    if (ok != true) return;
-    if (amount == null || amount <= 0) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid amount.')));
-      return;
-    }
-    try {
-      await _db.from('remittances').insert({
-        'driver_id': driverId,
-        'driver_name': bal.name,
-        'amount': amount,
-        'note': noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
-      });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Remittance recorded.')));
-      _reload();
-    } on PostgrestException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save: ${e.message}'), backgroundColor: Colors.red));
-      }
-    }
+  Future<void> _scan() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const ScanRemittanceScreen()));
+    if (mounted) _reload();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Payments')),
+      appBar: AppBar(
+        title: const Text('Payments'),
+        actions: [IconButton(tooltip: 'Scan remittance QR', icon: const Icon(Icons.qr_code_scanner), onPressed: _scan)],
+      ),
       body: RefreshIndicator(
         onRefresh: () async {
           _reload();
@@ -195,9 +155,26 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
                     ]),
                   ]),
                 ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    onPressed: _scan,
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: const Text('Receive cash: scan driver QR'),
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
+                  child: Text(
+                    "Cash is received only by scanning the QR on the driver's Remit cash screen. "
+                    'Scanning records it right away.',
+                    style: TextStyle(fontSize: 11.5, color: Colors.grey),
+                  ),
+                ),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(16, 20, 16, 4),
-                  child: Text('Driver balances', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  child: Text('Driver balances (delivery cash)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 ),
                 if (d.balances.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No payments recorded yet.')),
                 for (final e in d.balances.entries)
@@ -205,10 +182,8 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
                     title: Text(e.value.name),
                     subtitle: Text('Collected ${peso(e.value.collected)} · Remitted ${peso(e.value.remitted)}'),
                     trailing: e.value.outstanding > 0.005
-                        ? FilledButton.tonal(
-                            onPressed: () => _recordRemittance(e.key, e.value),
-                            child: Text('Receive ${peso(e.value.outstanding)}'),
-                          )
+                        ? Text('owes ${peso(e.value.outstanding)}',
+                            style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold))
                         : const Icon(Icons.check_circle, color: Colors.green),
                   ),
                 Padding(

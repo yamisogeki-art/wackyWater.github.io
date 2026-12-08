@@ -40,8 +40,8 @@ class ForecastResult {
 /// forecast yet the screens say so.
 class ForecastService {
   final _db = Supabase.instance.client;
-  static const String _cacheKey = 'cached_forecast_result_v8';
-  static const String _cacheTimestampKey = 'cached_forecast_timestamp_v8';
+  static const String _cacheKey = 'cached_forecast_result_v9';
+  static const String _cacheTimestampKey = 'cached_forecast_timestamp_v9';
 
   /// Model preference when no row is marked primary (older runs).
   static const List<String> _preferredModels = ['lstm', 'lightgbm', 'xgboost', 'arima', 'linear'];
@@ -79,14 +79,15 @@ class ForecastService {
     return out;
   }
 
-  Future<(List<DemandPoint>, String?)> _fetchForecast(int historyDays) async {
+  Future<(List<DemandPoint>, String?)> _fetchForecast(int historyDays, String? modelKey) async {
     final from = isoDate(DateTime.now().subtract(Duration(days: historyDays)));
-    final rows = List<Map<String, dynamic>>.from(await _db
+    var q = _db
         .from('forecasts')
         .select('forecast_date, predicted_gallons, model_version, is_primary')
-        .gte('forecast_date', from)
-        .order('forecast_date', ascending: true)
-        .timeout(const Duration(seconds: 10)));
+        .gte('forecast_date', from);
+    if (modelKey != null) q = q.eq('model_version', modelKey); // e.g. the rank-1 model
+    final rows = List<Map<String, dynamic>>.from(
+        await q.order('forecast_date', ascending: true).timeout(const Duration(seconds: 10)));
     if (rows.isEmpty) return (<DemandPoint>[], null);
 
     // Primary model per date, falling back to the preferred order.
@@ -110,12 +111,14 @@ class ForecastService {
     return (points, latest['model_version']?.toString());
   }
 
-  /// Loads history and forecasts. Falls back to the last cached result only
-  /// when Supabase cannot be reached.
-  Future<ForecastResult> load({int historyDays = 365}) async {
+  /// Loads history and forecasts. [modelKey] = only that model's forecasts (the Dashboard passes
+  /// the rank-1 model); null = the row marked is_primary. If [modelKey] has no forecasts, the
+  /// primary is used. Falls back to the last cached result only when Supabase cannot be reached.
+  Future<ForecastResult> load({int historyDays = 365, String? modelKey}) async {
     try {
       final history = await _fetchHistory(historyDays);
-      final (forecast, model) = await _fetchForecast(historyDays);
+      var (forecast, model) = await _fetchForecast(historyDays, modelKey);
+      if (forecast.isEmpty && modelKey != null) (forecast, model) = await _fetchForecast(historyDays, null);
       final result = ForecastResult(history, forecast, model);
       await _saveToCache(result);
       return result;
@@ -282,5 +285,154 @@ class ForecastSummary {
     ];
     out.sort((a, b) => order.indexOf(a.period).compareTo(order.indexOf(b.period)));
     return out;
+  }
+}
+
+/// One model's (or baseline's) test scores from the latest training run (model_metrics).
+class ModelScore {
+  final String key; // lstm | lightgbm | xgboost | arima | linear | baseline | baseline_30 | naive_1 | naive_7
+  final double? wape, mae, rmse, mape;
+  final int? n;
+  const ModelScore({required this.key, this.wape, this.mae, this.rmse, this.mape, this.n});
+
+  /// The 5 models that are ranked.
+  static const modelKeys = ['lstm', 'lightgbm', 'xgboost', 'arima', 'linear'];
+
+  /// Baselines (BASELINES in wacky_forecast.py): shown under the ranking, never ranked.
+  static const baselineLabels = {
+    'baseline': '7-day average',
+    'baseline_30': '30-day average',
+    'naive_1': 'Yesterday',
+    'naive_7': 'Same day last week',
+  };
+
+  bool get isBaseline => baselineLabels.containsKey(key);
+
+  String get label => baselineLabels[key] ?? ForecastService.displayName(key);
+
+  double? metric(String m) => switch (m) {
+        'mae' => mae,
+        'rmse' => rmse,
+        'mape' => mape,
+        _ => wape,
+      };
+}
+
+/// Ranking of the 5 models on the SAME test days (one training run), best first.
+/// Ranked by [by] (wape | mae | rmse | mape); ties broken by WAPE, MAE, RMSE, MAPE.
+/// Lower is better for all four. Baselines are not ranked; they are the bars to beat.
+/// [scope] = daily_total (1 day ahead) | weekly_total (7-day total) | monthly_total (30-day total).
+class ModelRanking {
+  final List<ModelScore> ranked;
+  final List<ModelScore> baselines; // in ModelScore.baselineLabels order
+  final DateTime runAt;
+  final String by;
+  final String scope;
+  const ModelRanking(this.ranked, this.baselines, this.runAt, this.by, [this.scope = 'daily_total']);
+
+  static const metrics = ['wape', 'mae', 'rmse', 'mape'];
+  static const metricLabels = {'wape': 'WAPE', 'mae': 'MAE', 'rmse': 'RMSE', 'mape': 'MAPE'};
+  static const scopes = ['daily_total', 'weekly_total', 'monthly_total'];
+  static const scopeLabels = {'daily_total': 'Daily', 'weekly_total': 'Weekly', 'monthly_total': 'Monthly'};
+
+  ModelScore? get best => ranked.isEmpty ? null : ranked.first;
+
+  /// The 7-day-average baseline (the main bar to beat), if it was saved.
+  ModelScore? get baseline {
+    for (final b in baselines) {
+      if (b.key == 'baseline') return b;
+    }
+    return null;
+  }
+
+  /// The baseline with the lowest [m]: the hardest bar to beat.
+  ModelScore? bestBaseline([String m = 'wape']) {
+    ModelScore? out;
+    for (final b in baselines) {
+      final v = b.metric(m);
+      if (v != null && (out == null || v < out.metric(m)!)) out = b;
+    }
+    return out;
+  }
+
+  /// True / false when both scores exist, else null. Compares with the 7-day baseline.
+  bool? beatsBaseline(ModelScore s, [String m = 'wape']) {
+    final a = s.metric(m), b = baseline?.metric(m);
+    return a == null || b == null ? null : a < b;
+  }
+
+  /// True / false when both scores exist, else null. Compares with the best baseline.
+  bool? beatsAllBaselines(ModelScore s, [String m = 'wape']) {
+    final a = s.metric(m), b = bestBaseline(m)?.metric(m);
+    return a == null || b == null ? null : a < b;
+  }
+
+  /// Lowest value of [m] among the ranked models (to highlight the best in each column).
+  double? bestOf(String m) {
+    final v = [for (final s in ranked) if (s.metric(m) != null) s.metric(m)!];
+    return v.isEmpty ? null : v.reduce((a, b) => a < b ? a : b);
+  }
+
+  ModelRanking sortedBy(String m) => ModelRanking(_sort(ranked, m), baselines, runAt, m, scope);
+
+  static List<ModelScore> _sort(List<ModelScore> list, String by) {
+    int cmp(double? a, double? b) => a == null && b == null
+        ? 0
+        : a == null
+            ? 1
+            : b == null
+                ? -1
+                : a.compareTo(b);
+    final order = [by, ...metrics.where((m) => m != by)];
+    return [...list]..sort((x, y) {
+        for (final m in order) {
+          final c = cmp(x.metric(m), y.metric(m));
+          if (c != 0) return c;
+        }
+        return 0;
+      });
+  }
+
+  /// Latest training run only, so every model is scored on the same test days.
+  /// Only the 5 models are ranked; the 4 baselines are returned separately.
+  /// Any other model_version in the table is ignored.
+  static Future<ModelRanking?> loadLatest({String by = 'wape', String scope = 'daily_total'}) async {
+    final db = Supabase.instance.client;
+    final latest = List<Map<String, dynamic>>.from(await db
+        .from('model_metrics')
+        .select('run_at')
+        .eq('scope', scope)
+        .inFilter('model_version', ModelScore.modelKeys)
+        .order('run_at', ascending: false)
+        .limit(1));
+    if (latest.isEmpty) return null;
+    final runAt = latest.first['run_at'];
+    final rows = List<Map<String, dynamic>>.from(await db
+        .from('model_metrics')
+        .select('model_version, mae, rmse, mape, wape, n')
+        .eq('scope', scope)
+        .eq('run_at', runAt));
+    double? d(dynamic v) => (v as num?)?.toDouble();
+    final baselines = <ModelScore>[];
+    final models = <ModelScore>[];
+    for (final r in rows) {
+      final s = ModelScore(
+        key: '${r['model_version']}'.toLowerCase(),
+        wape: d(r['wape']),
+        mae: d(r['mae']),
+        rmse: d(r['rmse']),
+        mape: d(r['mape']),
+        n: (r['n'] as num?)?.toInt(),
+      );
+      if (s.isBaseline) {
+        baselines.add(s);
+      } else if (ModelScore.modelKeys.contains(s.key)) {
+        models.add(s);
+      }
+    }
+    if (models.isEmpty) return null;
+    final order = ModelScore.baselineLabels.keys.toList();
+    baselines.sort((a, b) => order.indexOf(a.key).compareTo(order.indexOf(b.key)));
+    return ModelRanking(_sort(models, by), baselines, DateTime.parse('$runAt').toLocal(), by, scope);
   }
 }

@@ -12,7 +12,13 @@
 //   All 5 models are shown the same way; no model is marked as primary here.
 //   Every model forecasts 7 days: today + the next 6 (AHEAD in wacky_forecast.py).
 //   Test period: kTestStart -> the day before the last training (TEST_START in wacky_forecast.py).
-//   "Live" accuracy is computed here: stored forecast vs. the actual gallons.
+//   Day-by-day comparison (model_backtest, supabase/13): every model's test prediction for each
+//   day from kTestStart (Nov 3, 2026) to the last finished day, from the latest training run.
+//   All models are tested on the same days, so "Days compared" is the same on every tab.
+//   Each model was trained only on days before Nov 3 and predicts each test day from the real
+//   sales up to the day before. If model_backtest is empty (scripts not re-run yet), the
+//   saved forecasts are compared instead, on the days every model has one.
+//   "Saved forecasts" = stored forecast (made before the day) vs. actual: real-use accuracy.
 //   MAPE leaves out very low days (< 30% of a normal day), the same rule as the Python.
 
 import 'dart:math' as math;
@@ -76,8 +82,9 @@ double? _num(dynamic v) => (v as num?)?.toDouble();
 
 enum ForecastModelType {
   lstm('lstm', 'LSTM',
-      'Recurrent neural network that reads the last 14 days of gallons plus the weekday, '
-          'holidays and weather of the day being forecast.'),
+      'Recurrent neural network that reads the last 14 days of gallons, the weekday, holidays and '
+          'weather, and predicts how far each day will be above or below the 28-day average. '
+          'The average of 5 networks.'),
   lightgbm('lightgbm', 'LightGBM',
       'Gradient-boosted trees on lagged gallons, rolling averages and calendar features. '
           'Forecasts further ahead by feeding its own predictions back in.'),
@@ -132,6 +139,10 @@ class ModelForecastResult {
   final double? liveMae, liveRmse, liveMape, liveWape;
   final int mapeSkipped; // finished days left out of MAPE (very low sales)
   final int comparedDays;
+  final int comparedModels; // models that share the compared days
+  final bool fromBacktest; // day rows = test predictions from Nov 3 (else saved forecasts)
+  final int savedDays; // saved forecasts compared (real use), same days for every model
+  final double? savedWape;
   final BacktestScore? backtest;
   final BacktestScore? baseline;
   final String? warningMessage;
@@ -152,6 +163,10 @@ class ModelForecastResult {
     this.liveWape,
     this.mapeSkipped = 0,
     required this.comparedDays,
+    this.comparedModels = 1,
+    this.fromBacktest = false,
+    this.savedDays = 0,
+    this.savedWape,
     required this.backtest,
     required this.baseline,
     required this.warningMessage,
@@ -256,6 +271,59 @@ class ModelForecastRepository {
   }
 }
 
+/// Sale types (daily_sales.source, supabase/12). Every type is in the daily total the models learn from.
+const kSourceLabels = {
+  'app_order': 'App orders',
+  'direct_order': 'Direct orders',
+  'walk_in': 'Walk-ins',
+  'gallon_log': 'Gallon logs',
+};
+
+extension BacktestDays on ModelForecastRepository {
+  /// Latest training run's day-by-day test results: model key -> date -> (predicted, actual).
+  /// Empty when supabase/13 is not run or the scripts have not saved any yet.
+  Future<Map<String, Map<DateTime, (double, double)>>> fetchBacktestDays() async {
+    final db = Supabase.instance.client;
+    final latest = List<Map<String, dynamic>>.from(
+        await db.from('model_backtest').select('run_at').order('run_at', ascending: false).limit(1));
+    if (latest.isEmpty) return {};
+    final rows = await _paged((a, b) async => List<Map<String, dynamic>>.from(await db
+        .from('model_backtest')
+        .select('model_version, forecast_date, predicted_gallons, actual_gallons')
+        .eq('run_at', latest.first['run_at'])
+        .gte('forecast_date', isoDate(kTestStart))
+        .order('forecast_date', ascending: true)
+        .range(a, b)));
+    final out = <String, Map<DateTime, (double, double)>>{};
+    for (final r in rows) {
+      final p = _num(r['predicted_gallons']), a = _num(r['actual_gallons']);
+      if (p == null || a == null || r['forecast_date'] == null) continue;
+      out.putIfAbsent('${r['model_version']}', () => {})[_parseDay(r['forecast_date'])] = (p, a);
+    }
+    return out;
+  }
+}
+
+extension SourceShares on ModelForecastRepository {
+  /// Each sale type's share of all gallons over the last [days] days. Shares add up to 1.
+  Future<Map<String, double>> fetchSourceShares(int days) async {
+    final from = _addDays(_day(DateTime.now()), -days);
+    final rows = List<Map<String, dynamic>>.from(await Supabase.instance.client
+        .from('daily_sales_by_source')
+        .select('source, gallons')
+        .gte('sale_date', isoDate(from))
+        .lt('sale_date', isoDate(_day(DateTime.now())))
+        .limit(1000));
+    final totals = <String, double>{};
+    for (final r in rows) {
+      final g = _num(r['gallons']) ?? 0;
+      if (g > 0) totals['${r['source']}'] = (totals['${r['source']}'] ?? 0) + g;
+    }
+    final sum = totals.values.fold<double>(0, (a, b) => a + b);
+    return sum <= 0 ? {} : {for (final e in totals.entries) e.key: e.value / sum};
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Service: stored forecasts + actuals -> ModelForecastResult
 // ---------------------------------------------------------------------------
@@ -264,9 +332,14 @@ class ModelForecastService {
   final ModelForecastRepository _repo;
   ModelForecastService(this._repo);
 
-  Future<ModelForecastResult> run(ForecastModelType model, Map<DateTime, double> actuals) async {
+  /// [forecasts] = this model's stored forecasts; [commonDays] = finished days on which every model
+  /// with forecasts has one. [testDays] = this model's day-by-day test predictions from Nov 3
+  /// (date -> (predicted, actual)), already limited to the days every model has; when given,
+  /// the scores and history use these, else the saved forecasts on [commonDays].
+  Future<ModelForecastResult> run(ForecastModelType model, Map<DateTime, double> actuals,
+      Map<DateTime, double> forecasts, Set<DateTime> commonDays, int comparedModels,
+      {Map<DateTime, (double, double)>? testDays, int testModels = 0}) async {
     final today = _day(DateTime.now());
-    final forecasts = await _repo.fetchForecasts(model, _addDays(today, -kAccuracyWindowDays));
     BacktestScore? backtest, baseline;
     try {
       (backtest, baseline) = await _repo.fetchBacktest(model);
@@ -292,26 +365,35 @@ class ModelForecastService {
       );
     }
 
-    // Live accuracy: finished days only (today is still partial).
+    // Finished days only (today is still partial). The history card shows all of this model's days;
+    // the live scores use only the days shared by every model.
     final history = <ModelPoint>[];
     forecasts.forEach((d, p) {
       final a = actuals[d];
       if (a != null && d.isBefore(today)) history.add(ModelPoint(d, p, a));
     });
     history.sort((x, y) => y.date.compareTo(x.date));
-    final n = history.length;
+    final saved = [for (final h in history) if (commonDays.contains(h.date)) h];
+    final savedAbs = saved.fold<double>(0, (a, h) => a + h.error!.abs());
+    final savedAct = saved.fold<double>(0, (a, h) => a + h.actual!);
+    final fromTest = testDays != null && testDays.isNotEmpty;
+    final scored = fromTest
+        ? ([for (final e in testDays.entries) ModelPoint(e.key, e.value.$1, e.value.$2)]
+          ..sort((x, y) => y.date.compareTo(x.date)))
+        : saved;
+    final n = scored.length;
     var absSum = 0.0, sqSum = 0.0, actSum = 0.0;
-    for (final h in history) {
+    for (final h in scored) {
       final e = h.error!;
       absSum += e.abs();
       sqSum += e * e;
       actSum += h.actual!;
     }
     // MAPE: skip very low days (closed / half days, sales not logged), like the Python.
-    final sorted = [for (final h in history) if (h.actual! > 0) h.actual!]..sort();
+    final sorted = [for (final h in scored) if (h.actual! > 0) h.actual!]..sort();
     final median = sorted.isEmpty ? 0.0 : sorted[sorted.length ~/ 2];
     var pctSum = 0.0, pctN = 0;
-    for (final h in history) {
+    for (final h in scored) {
       if (h.actual! > 0 && h.actual! >= kMapeMinShare * median) {
         pctSum += h.error!.abs() / h.actual!;
         pctN++;
@@ -341,16 +423,16 @@ class ModelForecastService {
             'are made without newer data.');
       }
     }
-    if (n < 7) {
-      warnings.add('Only $n past day${n == 1 ? '' : 's'} have both a stored forecast and an actual, so the live '
-          'accuracy is not reliable yet. Use the test scores for now.');
+    if (n < 7 && !fromTest) {
+      warnings.add('Only $n past day${n == 1 ? '' : 's'} have a stored forecast from every model and an actual, so '
+          'the live accuracy is not reliable yet. Use the test scores for now.');
     }
 
     return ModelForecastResult(
       model: model,
       actuals: {for (final e in actuals.entries) if (e.key.isBefore(today)) e.key: e.value},
       pastForecasts: {for (final e in forecasts.entries) if (e.key.isBefore(today)) e.key: e.value},
-      history: history,
+      history: scored, // same days as every other model
       upcoming: {
         for (var i = 0; i < kAheadDays; i++)
           if (forecasts[_addDays(today, i)] != null) _addDays(today, i): forecasts[_addDays(today, i)]!,
@@ -365,6 +447,10 @@ class ModelForecastService {
       liveWape: actSum <= 0 ? null : absSum / actSum * 100,
       mapeSkipped: n - pctN,
       comparedDays: n,
+      comparedModels: fromTest ? testModels : comparedModels,
+      fromBacktest: fromTest,
+      savedDays: saved.length,
+      savedWape: savedAct <= 0 ? null : savedAbs / savedAct * 100,
       backtest: backtest,
       baseline: baseline,
       warningMessage: warnings.isEmpty ? null : warnings.join('\n'),
@@ -390,6 +476,9 @@ class _ModelForecastScreenState extends State<ModelForecastScreen> with SingleTi
   late final TabController _tabController;
   late Future<Map<DateTime, double>> _actualsFuture;
   late Future<Map<String, double>> _areaFuture; // barangay shares
+  late Future<Map<ForecastModelType, Map<DateTime, double>>> _forecastsFuture; // every model
+  late Future<Map<String, double>> _sourceFuture; // sale-type shares
+  late Future<Map<String, Map<DateTime, (double, double)>>> _testFuture; // day-by-day test from Nov 3
   bool _running = false;
   int _generation = 0; // bumps on reload so tabs rebuild their content
 
@@ -404,6 +493,31 @@ class _ModelForecastScreenState extends State<ModelForecastScreen> with SingleTi
     final today = _day(DateTime.now());
     _actualsFuture = _repo.fetchActuals(_addDays(today, -(kAccuracyWindowDays + 30)));
     _areaFuture = _repo.fetchAreaShares(kAreaShareWindowDays);
+    _forecastsFuture = _fetchAllForecasts(_addDays(today, -kAccuracyWindowDays));
+    _sourceFuture = _repo.fetchSourceShares(kAreaShareWindowDays);
+    _testFuture = _repo.fetchBacktestDays().catchError((_) => <String, Map<DateTime, (double, double)>>{});
+  }
+
+  Future<Map<ForecastModelType, Map<DateTime, double>>> _fetchAllForecasts(DateTime from) async {
+    final lists = await Future.wait([for (final m in ForecastModelType.values) _repo.fetchForecasts(m, from)]);
+    return {for (var i = 0; i < lists.length; i++) ForecastModelType.values[i]: lists[i]};
+  }
+
+  /// Finished days with an actual on which EVERY model that has past forecasts has one.
+  /// A model with no past forecasts at all (e.g. LSTM never ran) is left out, otherwise
+  /// nothing could be compared; its tab shows no live scores.
+  static (Set<DateTime>, int) _commonDays(
+      Map<ForecastModelType, Map<DateTime, double>> all, Map<DateTime, double> actuals) {
+    final today = _day(DateTime.now());
+    Set<DateTime>? common;
+    var models = 0;
+    for (final f in all.values) {
+      final days = {for (final d in f.keys) if (d.isBefore(today) && actuals[d] != null) d};
+      if (days.isEmpty) continue;
+      models++;
+      common = common == null ? days : common.intersection(days);
+    }
+    return (common ?? <DateTime>{}, models);
   }
 
   @override
@@ -441,7 +555,24 @@ class _ModelForecastScreenState extends State<ModelForecastScreen> with SingleTi
 
   Future<ModelForecastResult> _load(ForecastModelType model) => _cache.putIfAbsent(model, () async {
     final actuals = await _actualsFuture;
-    return _service.run(model, actuals);
+    final all = await _forecastsFuture;
+    final (common, models) = _commonDays(all, actuals);
+    // Day-by-day test from Nov 3: keep only days every tested model has (normally all test days).
+    final test = await _testFuture;
+    Set<DateTime>? testCommon;
+    var testModels = 0;
+    for (final m in ForecastModelType.values) {
+      final days = test[m.key]?.keys.toSet();
+      if (days == null || days.isEmpty) continue;
+      testModels++;
+      testCommon = testCommon == null ? days : testCommon.intersection(days);
+    }
+    final mine = test[model.key];
+    return _service.run(model, actuals, all[model] ?? const {}, common, models,
+        testDays: mine == null || testCommon == null
+            ? null
+            : {for (final e in mine.entries) if (testCommon.contains(e.key)) e.key: e.value},
+        testModels: testModels);
   });
 
   @override
@@ -500,6 +631,7 @@ class _ModelForecastScreenState extends State<ModelForecastScreen> with SingleTi
                   model: m,
                   future: _load(m),
                   areaFuture: _areaFuture,
+                  sourceFuture: _sourceFuture,
                   onRefresh: _reloadAll,
                 ),
             ],
@@ -543,6 +675,7 @@ class _ModelTab extends StatefulWidget {
   final ForecastModelType model;
   final Future<ModelForecastResult> future;
   final Future<Map<String, double>> areaFuture;
+  final Future<Map<String, double>> sourceFuture;
   final Future<void> Function() onRefresh;
 
   const _ModelTab({
@@ -550,6 +683,7 @@ class _ModelTab extends StatefulWidget {
     required this.model,
     required this.future,
     required this.areaFuture,
+    required this.sourceFuture,
     required this.onRefresh,
   });
 
@@ -580,7 +714,7 @@ class _ModelTabState extends State<_ModelTab> with AutomaticKeepAliveClientMixin
         }
         return RefreshIndicator(
           onRefresh: widget.onRefresh,
-          child: _ModelContent(result: snap.data!, areaFuture: widget.areaFuture),
+          child: _ModelContent(result: snap.data!, areaFuture: widget.areaFuture, sourceFuture: widget.sourceFuture),
         );
       },
     );
@@ -590,7 +724,8 @@ class _ModelTabState extends State<_ModelTab> with AutomaticKeepAliveClientMixin
 class _ModelContent extends StatelessWidget {
   final ModelForecastResult result;
   final Future<Map<String, double>> areaFuture;
-  const _ModelContent({required this.result, required this.areaFuture});
+  final Future<Map<String, double>> sourceFuture;
+  const _ModelContent({required this.result, required this.areaFuture, required this.sourceFuture});
 
   @override
   Widget build(BuildContext context) {
@@ -680,6 +815,8 @@ class _ModelContent extends StatelessWidget {
         const SizedBox(height: 12),
         _SevenDayCard(model: result.model, upcoming: result.upcoming),
         const SizedBox(height: 12),
+        _SourceSplitCard(result: result, sourceFuture: sourceFuture),
+        const SizedBox(height: 12),
         _DeliveryPlanCard(tomorrowForecast: tomorrow, areaFuture: areaFuture),
         const SizedBox(height: 12),
         _AccuracyCard(result: result),
@@ -748,13 +885,35 @@ class _AccuracyCard extends StatelessWidget {
               ),
             ),
           const Divider(height: 28),
-          Text('Live: stored forecast vs. actual, last $kAccuracyWindowDays days (finished days only)',
+          Text(
+              result.fromBacktest
+                  ? 'Day by day from ${formatShortDate(kTestStart)}, ${kTestStart.year}'
+                      '${result.history.isEmpty ? '' : ' to ${formatShortDate(result.history.first.date)}'} '
+                      '(test days with sales). Same days for all ${result.comparedModels} models, so the tabs '
+                      'can be compared. Each day was predicted from the real sales up to the day before; '
+                      'the model was trained only on days before ${formatShortDate(kTestStart)}.'
+                  : 'Saved forecasts vs. actual, last $kAccuracyWindowDays days (finished days only). Same days '
+                      'for all ${result.comparedModels} model${result.comparedModels == 1 ? '' : 's'} with forecasts. '
+                      'Run the forecast again to compare every model day by day from '
+                      '${formatShortDate(kTestStart)}, ${kTestStart.year}.',
               style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
           _row('WAPE', _v(result.liveWape, '%')),
           _row('MAE', _v(result.liveMae, ' gal', 1)),
           _row('RMSE', _v(result.liveRmse, ' gal', 1)),
           _row('MAPE', _v(result.liveMape, '%')),
-          _row('Days compared', '${result.comparedDays}'),
+          _row('Days compared (same for every model)', '${result.comparedDays}'),
+          if (result.fromBacktest)
+            Padding(
+              padding: const EdgeInsets.only(top: 2, bottom: 4),
+              child: Text(
+                result.savedDays == 0
+                    ? 'Saved forecasts (made before each day, real use): none to compare yet.'
+                    : 'Saved forecasts (made before each day, real use): ${result.savedDays} '
+                        'day${result.savedDays == 1 ? '' : 's'} in common, WAPE '
+                        '${result.savedWape == null ? '—' : '${result.savedWape!.toStringAsFixed(1)}%'}.',
+                style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+              ),
+            ),
           const SizedBox(height: 6),
           Text(
             'WAPE = total error ÷ total gallons sold: the main score. MAE = average miss in gallons. '
@@ -867,6 +1026,84 @@ class _SevenDayCard extends StatelessWidget {
               ),
         ],
       ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Forecast split by sale type (app orders / direct orders / walk-ins)
+// ---------------------------------------------------------------------------
+
+class _SourceSplitCard extends StatelessWidget {
+  final ModelForecastResult result;
+  final Future<Map<String, double>> sourceFuture;
+  const _SourceSplitCard({required this.result, required this.sourceFuture});
+
+  @override
+  Widget build(BuildContext context) {
+    final tomorrow = result.tomorrowForecast;
+    final week = result.sevenDayTotal;
+    const head = TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.textMuted);
+    return _Card(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const SectionLabel('Forecast by sale type'),
+        const SizedBox(height: 4),
+        const Text('The model learns from ALL sales added up: app orders, direct orders and walk-ins.',
+            style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+        const SizedBox(height: 10),
+        FutureBuilder<Map<String, double>>(
+          future: sourceFuture,
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)));
+            }
+            final shares = snap.data ?? const <String, double>{};
+            if (snap.hasError) {
+              return const Text('Run supabase/12_sales_report_and_qr_only.sql to see the split by sale type.',
+                  style: TextStyle(fontSize: 12, color: AppColors.textMuted));
+            }
+            if (shares.isEmpty) {
+              return const Text('No sales in the last 28 days to split the forecast.',
+                  style: TextStyle(fontSize: 12, color: AppColors.textMuted));
+            }
+            return Column(children: [
+              const Row(children: [
+                Expanded(flex: 4, child: Text('SALE TYPE', style: head)),
+                Expanded(flex: 2, child: Text('SHARE', textAlign: TextAlign.right, style: head)),
+                Expanded(flex: 3, child: Text('TOMORROW', textAlign: TextAlign.right, style: head)),
+                Expanded(flex: 3, child: Text('NEXT 7 DAYS', textAlign: TextAlign.right, style: head)),
+              ]),
+              const Divider(height: 12),
+              for (final e in kSourceLabels.entries)
+                if (shares[e.key] != null || e.key != 'gallon_log')
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(children: [
+                      Expanded(flex: 4, child: Text(e.value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+                      Expanded(
+                          flex: 2,
+                          child: Text('${((shares[e.key] ?? 0) * 100).toStringAsFixed(0)}%',
+                              textAlign: TextAlign.right, style: const TextStyle(fontSize: 12.5))),
+                      Expanded(
+                          flex: 3,
+                          child: Text(tomorrow == null ? '—' : '${(tomorrow * (shares[e.key] ?? 0)).toStringAsFixed(0)} gal',
+                              textAlign: TextAlign.right, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700))),
+                      Expanded(
+                          flex: 3,
+                          child: Text(week == null ? '—' : '${(week * (shares[e.key] ?? 0)).toStringAsFixed(0)} gal',
+                              textAlign: TextAlign.right, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700))),
+                    ]),
+                  ),
+            ]);
+          },
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Split = this model\'s forecast × each sale type\'s share of the last $kAreaShareWindowDays days. '
+          'The model forecasts the daily total; it does not forecast each sale type on its own.',
+          style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+        ),
+      ]),
     );
   }
 }
@@ -1030,7 +1267,7 @@ class _ForecastHistoryCard extends StatelessWidget {
         children: [
           const SectionLabel('Forecast history'),
           const SizedBox(height: 4),
-          const Text('Stored forecast vs. what was actually sold',
+          const Text('Forecast vs. what was actually sold, on the days compared above',
               style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
           const SizedBox(height: 10),
           if (rows.isEmpty)

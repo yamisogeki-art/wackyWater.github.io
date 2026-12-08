@@ -1,7 +1,7 @@
 name: final1
 description: WackySmart water delivery app (customer, driver and admin) with role-based routing.
 publish_to: 'none'
-version: 1.4.0+18   # keep kAppVersion in lib/screens/customer/settings_screen.dart in step
+version: 1.5.0+19   # keep kAppVersion in lib/screens/customer/settings_screen.dart in step
 
 environment:
   # Color.withValues needs Flutter 3.27+ (Dart 3.6). DropdownButtonFormField(initialValue:)
@@ -34,6 +34,9 @@ dependencies:
   printing: ^5.13.4
   path_provider: ^2.1.4
   path: ^1.9.0
+  qr_flutter: ^4.1.0            # driver shows the cash-remittance QR
+  mobile_scanner: ^7.5.0        # admin scans it (camera; CAMERA permission already in AndroidManifest)
+  wakelock_plus: ^1.7.0        # keep the screen on while the remittance QR is shown
 
 dev_dependencies:
   flutter_test:

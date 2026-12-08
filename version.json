@@ -1,14 +1,15 @@
 {
-  "version": "1.4.0+18",
-  "version_code": 18,
-  "version_name": "1.4.0",
+  "version": "1.5.0+19",
+  "version_code": 19,
+  "version_name": "1.5.0",
   "download_url": "https://yamisogeki-art.github.io/wackyWater.github.io/app-release.apk",
   "release_notes": [
-    "Added 5 demand forecasting models (LSTM, LightGBM, XGBoost, ARIMA, Linear Regression)",
-    "Added multilingual translations (English, Tagalog, Bisaya)",
-    "Added real-time admin notification alerts and bell",
-    "Added walk-in sales confirmation and barangay filters",
-    "Enabled over-the-air automatic in-app updates"
+    "Clearer Register and Log In buttons; Terms and Conditions must be accepted before signing up",
+    "One Sales Report for app orders, direct orders and walk-ins",
+    "Admin receives driver cash only by scanning the driver's QR code",
+    "Dashboard shows the rank-1 forecast model and a model ranking (WAPE, MAE, RMSE, MAPE)",
+    "Every model is compared on the same days, from November 3, 2026",
+    "Damaged gallons can be recorded for direct-order customers; walk-ins show the Refiller"
   ],
   "mandatory": false
 }

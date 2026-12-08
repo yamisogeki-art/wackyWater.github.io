@@ -4,6 +4,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/app_update_service.dart';
 import '../../services/driver_delivery_service.dart';
 import '../../services/driver_location_service.dart';
+import '../../services/driver_notification_service.dart';
+import '../../services/walk_in_outbox.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/stop_badge.dart';
 import 'delivery_details_screen.dart';
@@ -14,7 +16,7 @@ import 'driver_route_screen.dart';
 import 'driver_transaction_records_tab.dart';
 import '../../widgets/logout_confirm.dart';
 import '../payments/damaged_gallons_screen.dart';
-import '../payments/driver_collections_screen.dart';
+import '../payments/driver_remittance_screen.dart';
 import '../payments/walk_in_screen.dart';
 
 class DriverHomeScreen extends StatefulWidget {
@@ -34,6 +36,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   void initState() {
     super.initState();
     _stops.start();
+    WalkInOutbox.instance.start(); // send sales saved without signal
+    DriverNotificationService.instance.start(); // "Remittance confirmed" alerts
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) AppUpdateService.instance.checkOnStartup(context);
     });
@@ -110,14 +114,20 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             ),
             const Divider(),
             ListTile(
-              leading: const Icon(Icons.payments_outlined),
-              title: const Text('Collections', style: TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: const Text('Unpaid deliveries and cash to hand over'),
-              onTap: () => _openPage(const DriverCollectionsScreen()),
+              leading: const Icon(Icons.account_balance_wallet_outlined),
+              title: const Text('My Remittance', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('All cash from app orders, direct deliveries and walk-ins · remit with QR'),
+              onTap: () => _openPage(const DriverRemittanceScreen()),
+            ),
+            ListTile(
+              leading: const Icon(Icons.local_shipping_outlined),
+              title: const Text('Direct delivery (no app order)', style: TextStyle(fontWeight: FontWeight.w600)),
+              onTap: () => _openPage(const WalkInScreen(initialType: kSaleDirect)),
             ),
             ListTile(
               leading: const Icon(Icons.storefront_outlined),
               title: const Text('Walk-in / on-road sale', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Quick cashier checkout'),
               onTap: () => _openPage(const WalkInScreen()),
             ),
             ListTile(

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -102,7 +101,8 @@ For questions or requests about these terms or your data, contact the Station at
   String? _emailToken;
 
   String _idType = _idTypes.first;
-  File? _idPhoto;
+  XFile? _idPhoto; // works on phones and on the web (dart:io File does not)
+  Uint8List? _idPhotoBytes;
 
   @override
   void initState() {
@@ -178,6 +178,11 @@ For questions or requests about these terms or your data, contact the Station at
 
   Future<void> _nextFromAccount() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!_acceptedTerms) {
+      setState(() => _errorMessage =
+      'Please check the box to agree to the Terms and Conditions first.');
+      return;
+    }
     if (!_isPasswordStrong) {
       setState(() => _errorMessage =
       'Please meet all strong password requirements before continuing.');
@@ -302,9 +307,12 @@ For questions or requests about these terms or your data, contact the Station at
         maxWidth: 1280,
       );
       if (picked != null && mounted) {
+        final bytes = await picked.readAsBytes();
+        if (!mounted) return;
         setState(() {
           _errorMessage = null;
-          _idPhoto = File(picked.path);
+          _idPhoto = picked;
+          _idPhotoBytes = bytes;
         });
       }
     } catch (e) {
@@ -343,6 +351,80 @@ For questions or requests about these terms or your data, contact the Station at
               Navigator.pop(ctx);
             },
             child: const Text('Accept'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// "I have read and agree…" box. Sending the email code and creating the
+  /// account are both blocked until it is checked.
+  Widget _buildTermsCheckbox() {
+    final checked = _acceptedTerms;
+    return Container(
+      decoration: BoxDecoration(
+        color: checked ? const Color(0xFFF0FDF4) : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: checked ? const Color(0xFF16A34A) : const Color(0xFFF59E0B),
+          width: 1.5,
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(4, 6, 10, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: _isLoading
+                ? null
+                : () => setState(() {
+                      _acceptedTerms = !_acceptedTerms;
+                      _errorMessage = null;
+                    }),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Checkbox(
+                  value: checked,
+                  activeColor: const Color(0xFF16A34A),
+                  onChanged: _isLoading
+                      ? null
+                      : (val) => setState(() {
+                            _acceptedTerms = val ?? false;
+                            _errorMessage = null;
+                          }),
+                ),
+                const Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text(
+                      'I have read and agree to the Terms and Conditions and the Data Privacy Notice.',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF1E293B),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _isLoading ? null : _showTermsDialog,
+              icon: const Icon(Icons.description_outlined, size: 18),
+              label: const Text(
+                'Read the Terms and Conditions',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  decoration: TextDecoration.underline,
+                ),
+              ),
+              style: TextButton.styleFrom(foregroundColor: _primary),
+            ),
           ),
         ],
       ),
@@ -479,11 +561,11 @@ For questions or requests about these terms or your data, contact the Station at
             style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
           ),
           const SizedBox(height: 10),
-          if (_idPhoto != null) ...[
+          if (_idPhotoBytes != null) ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(10),
-              child: Image.file(
-                _idPhoto!,
+              child: Image.memory(
+                _idPhotoBytes!,
                 height: 160,
                 width: double.infinity,
                 fit: BoxFit.cover,
@@ -738,15 +820,28 @@ For questions or requests about these terms or your data, contact the Station at
                             ? 'Passwords do not match.'
                             : null,
                       ),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 16),
+                      _buildTermsCheckbox(),
+                      const SizedBox(height: 14),
                       SizedBox(
                         height: 52,
                         child: ElevatedButton(
                           style: _buttonStyle,
-                          onPressed: _isLoading ? null : _nextFromAccount,
+                          // Blocked until the Terms box is checked.
+                          onPressed: (_isLoading || !_acceptedTerms)
+                              ? null
+                              : _nextFromAccount,
                           child: _loadingOr('SEND VERIFICATION CODE'),
                         ),
                       ),
+                      if (!_acceptedTerms) ...[
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Check the box above to agree to the Terms and Conditions before continuing.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                        ),
+                      ],
                     ],
                   ),
                 )
@@ -848,54 +943,17 @@ For questions or requests about these terms or your data, contact the Station at
                 ),
                 const SizedBox(height: 16),
                 _buildIdPickerCard(),
-                Row(
-                  children: [
-                    Checkbox(
-                      value: _acceptedTerms,
-                      activeColor: _primary,
-                      onChanged: _isLoading
-                          ? null
-                          : (val) => setState(() => _acceptedTerms = val ?? false),
-                    ),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: _isLoading ? null : _showTermsDialog,
-                        child: const Text.rich(
-                          TextSpan(
-                            text: 'I have read and agree to the ',
-                            style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
-                            children: [
-                              TextSpan(
-                                text: 'Terms and Conditions',
-                                style: TextStyle(
-                                  color: _primary,
-                                  fontWeight: FontWeight.bold,
-                                  decoration: TextDecoration.underline,
-                                ),
-                              ),
-                              TextSpan(text: ' and the '),
-                              TextSpan(
-                                text: 'Data Privacy Notice',
-                                style: TextStyle(
-                                  color: _primary,
-                                  fontWeight: FontWeight.bold,
-                                  decoration: TextDecoration.underline,
-                                ),
-                              ),
-                              TextSpan(text: '.'),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                const SizedBox(height: 4),
+                _buildTermsCheckbox(),
                 const SizedBox(height: 14),
                 SizedBox(
                   height: 52,
                   child: ElevatedButton(
                     style: _buttonStyle,
-                    onPressed: _isLoading ? null : _submitRegistration,
+                    // Account creation is also blocked without the Terms box.
+                    onPressed: (_isLoading || !_acceptedTerms)
+                        ? null
+                        : _submitRegistration,
                     child: _loadingOr('COMPLETE REGISTRATION'),
                   ),
                 ),
@@ -912,13 +970,52 @@ For questions or requests about these terms or your data, contact the Station at
                   textAlign: TextAlign.center,
                 ),
               ],
-              const SizedBox(height: 18),
-              Center(
-                child: TextButton(
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  const Expanded(child: Divider()),
+                  Container(
+                    // white pill so it stays readable over the blue wave
+                    margin: const EdgeInsets.symmetric(horizontal: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Text(
+                      'Already have an account?',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Color(0xFF334155),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const Expanded(child: Divider()),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 50,
+                child: OutlinedButton.icon(
                   onPressed: _isLoading ? null : () => Navigator.pop(context),
-                  child: const Text(
-                    'Already have an account? Log In',
-                    style: TextStyle(color: _primary, fontWeight: FontWeight.bold),
+                  icon: const Icon(Icons.login),
+                  label: const Text(
+                    'LOG IN HERE',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _primary,
+                    backgroundColor: const Color(0xFFE0F2FE),
+                    side: const BorderSide(color: _primary, width: 2),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),

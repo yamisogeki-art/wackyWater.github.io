@@ -45,7 +45,9 @@ class _DashboardData {
   final List openOrders;
   final int driverCount;
   final int onlineDrivers;
-  _DashboardData(this.forecast, this.openOrders, this.driverCount, this.onlineDrivers);
+  final ModelRanking? ranking; // daily test scores of the latest training run, best first (feeds the cards)
+  final ModelRanking? table; // ranking shown in the card: daily, weekly or monthly scope
+  _DashboardData(this.forecast, this.openOrders, this.driverCount, this.onlineDrivers, this.ranking, this.table);
 
   late final Map<DateTime, double> actual = {for (final p in forecast.history) _day(p.date): p.gallons};
   late final Map<DateTime, double> predicted = {for (final p in forecast.forecast) _day(p.date): p.gallons};
@@ -133,6 +135,8 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   final _db = Supabase.instance.client;
   late Future<_DashboardData> _future;
   bool _refreshing = false;
+  String _rankBy = 'wape'; // wape | mae | rmse | mape: rank 1 by this score feeds the dashboard
+  String _scope = 'daily_total'; // daily_total | weekly_total | monthly_total: ranking shown in the card
 
   @override
   void initState() {
@@ -141,7 +145,21 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
   }
 
   Future<_DashboardData> _load() async {
-    final f = await _service.load(historyDays: 45);
+    // Rank the 5 models on their daily test scores; the daily rank-1 model's forecast is shown below.
+    ModelRanking? ranking;
+    try {
+      ranking = await ModelRanking.loadLatest(by: _rankBy);
+    } catch (_) {} // no scores yet: fall back to the model marked primary
+    // The ranking card can also show the weekly (7-day total) or monthly (30-day total) test.
+    ModelRanking? table = ranking;
+    if (_scope != 'daily_total') {
+      try {
+        table = await ModelRanking.loadLatest(by: _rankBy, scope: _scope);
+      } catch (_) {
+        table = null;
+      }
+    }
+    final f = await _service.load(historyDays: 45, modelKey: ranking?.best?.key);
 
     List open = [];
     try {
@@ -164,7 +182,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
       }).length;
     } catch (_) {}
 
-    return _DashboardData(f, open, drivers, online);
+    return _DashboardData(f, open, drivers, online, ranking, table);
   }
 
   Future<void> _runForecast({bool silent = false}) async {
@@ -449,7 +467,7 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
               iconBg: const Color(0xFFE3EBFA),
               iconColor: _blue,
               footer: today != null
-                  ? Text('Model: ${d.modelName}', style: const TextStyle(fontSize: 11.5, color: _muted))
+                  ? Text('Rank 1 model: ${d.modelName}', style: const TextStyle(fontSize: 11.5, color: _muted))
                   : const Text('No forecast saved for today', style: TextStyle(fontSize: 11.5, color: _muted)),
             ),
           ),
@@ -504,6 +522,8 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
         const SizedBox(height: 16),
         _chartCard(d),
         const SizedBox(height: 16),
+        _rankingCard(d),
+        const SizedBox(height: 16),
         _planCard(d),
         const SizedBox(height: 16),
         _accuracyCard(d),
@@ -546,8 +566,184 @@ class _AdminDashboardTabState extends State<AdminDashboardTab> {
         ),
     ]);
     return _Card(
-      title: 'DAILY GALLON DEMAND: ACTUAL AND 7-DAY FORECAST',
+      title: d.ranking?.best == null
+          ? 'DAILY GALLON DEMAND: ACTUAL AND 7-DAY FORECAST'
+          : 'DAILY GALLON DEMAND: ACTUAL AND 7-DAY FORECAST (RANK 1: ${d.modelName.toUpperCase()})',
       child: body,
+    );
+  }
+
+  // ---------------------------------------------------------------- model ranking
+
+  /// Daily / Weekly / Monthly switch for the ranking card.
+  Widget _scopePicker() => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SegmentedButton<String>(
+          showSelectedIcon: false,
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          segments: [
+            for (final s in ModelRanking.scopes)
+              ButtonSegment(value: s, label: Text(ModelRanking.scopeLabels[s]!, style: const TextStyle(fontSize: 12))),
+          ],
+          selected: {_scope},
+          onSelectionChanged: (v) => setState(() {
+            _scope = v.first;
+            _future = _load();
+          }),
+        ),
+      );
+
+  Widget _rankingCard(_DashboardData d) {
+    final r = d.table;
+    if (r == null) {
+      return _Card(
+        title: 'MODEL RANKING',
+        leadingIcon: Icons.emoji_events_outlined,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (d.ranking != null) ...[_scopePicker(), const SizedBox(height: 10)],
+          Text(
+              d.ranking == null
+                  ? 'No test scores yet. Run the forecast to train and rank the 5 models.'
+                  : 'No ${ModelRanking.scopeLabels[_scope]!.toLowerCase()} test scores yet. Run the forecast '
+                      'again with the updated script (it tests daily, weekly and monthly). A monthly test also '
+                      'needs at least 30 test days.',
+              style: const TextStyle(fontSize: 12.5, color: _muted)),
+        ]),
+      );
+    }
+    const head = TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: _muted);
+    String fmt(String m, double? v) => v == null ? '—' : (m == 'mae' || m == 'rmse') ? v.toStringAsFixed(1) : '${v.toStringAsFixed(1)}%';
+
+    Widget cell(ModelScore s, String m, {bool baseline = false}) {
+      final v = s.metric(m);
+      final best = !baseline && v != null && v == r.bestOf(m);
+      return Expanded(
+        flex: 2,
+        child: Text(
+          fmt(m, v),
+          textAlign: TextAlign.right,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: best || m == _rankBy ? FontWeight.w800 : FontWeight.w500,
+            color: baseline ? _muted : best ? _green : _ink,
+          ),
+        ),
+      );
+    }
+
+    Widget row(String rank, ModelScore s, {bool baseline = false}) {
+      final beats = baseline ? null : r.beatsBaseline(s, _rankBy);
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+        decoration: BoxDecoration(
+          color: rank == '1' ? const Color(0xFFE8F6EC) : null,
+          border: const Border(bottom: BorderSide(color: _line)),
+        ),
+        child: Row(children: [
+          SizedBox(
+            width: 26,
+            child: Text(rank, style: TextStyle(fontWeight: FontWeight.w900, color: rank == '1' ? _green : _ink)),
+          ),
+          Expanded(
+            flex: 4,
+            child: Row(children: [
+              Flexible(
+                child: Text(s.label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: baseline ? _muted : _ink)),
+              ),
+              if (beats == false) ...[
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: 'Does not beat the 7-day baseline on ${ModelRanking.metricLabels[_rankBy]}',
+                  child: Icon(Icons.warning_amber_rounded, size: 15, color: Colors.orange.shade800),
+                ),
+              ],
+            ]),
+          ),
+          for (final m in ModelRanking.metrics) cell(s, m, baseline: baseline),
+        ]),
+      );
+    }
+
+    final bestBeats = r.best == null ? null : r.beatsBaseline(r.best!, _rankBy);
+    final n = r.ranked.first.n;
+    final testNote = switch (_scope) {
+      'weekly_total' => 'Weekly test: from each test day, every model forecast the next 7 days using only the '
+          'days before it; its 7-day total is compared with what was sold (${n ?? '?'} overlapping windows). ',
+      'monthly_total' => 'Monthly test: from each test day, every model forecast the next 30 days using only the '
+          'days before it; its 30-day total is compared with what was sold (${n ?? '?'} overlapping windows'
+          '${(n ?? 0) < 10 ? ', too few for a firm ranking' : ''}). ',
+      _ => 'Daily test: every model forecast each test day from the sales up to the day before (${n ?? '?'} days). ',
+    };
+    return _Card(
+      title: 'MODEL RANKING (TEST SCORES, LOWER IS BETTER)',
+      leadingIcon: Icons.emoji_events_outlined,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Text('Test', style: TextStyle(fontSize: 12, color: _muted)),
+          const SizedBox(width: 8),
+          Expanded(child: _scopePicker()),
+        ]),
+        const SizedBox(height: 8),
+        Row(children: [
+          const Text('Rank by', style: TextStyle(fontSize: 12, color: _muted)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<String>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                segments: [
+                  for (final m in ModelRanking.metrics)
+                    ButtonSegment(value: m, label: Text(ModelRanking.metricLabels[m]!, style: const TextStyle(fontSize: 12))),
+                ],
+                selected: {_rankBy},
+                onSelectionChanged: (v) => setState(() {
+                  _rankBy = v.first;
+                  _future = _load(); // the new rank-1 model feeds the cards and chart
+                }),
+              ),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        Container(
+          decoration: BoxDecoration(border: Border.all(color: _line), borderRadius: BorderRadius.circular(10)),
+          child: Column(children: [
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+              color: _pageBg,
+              child: Row(children: [
+                const SizedBox(width: 26, child: Text('#', style: head)),
+                const Expanded(flex: 4, child: Text('MODEL', style: head)),
+                for (final m in ModelRanking.metrics)
+                  Expanded(
+                    flex: 2,
+                    child: Text(ModelRanking.metricLabels[m]!,
+                        textAlign: TextAlign.right,
+                        style: head.copyWith(color: m == _rankBy ? _titleBlue : _muted)),
+                  ),
+              ]),
+            ),
+            for (var i = 0; i < r.ranked.length; i++) row('${i + 1}', r.ranked[i]),
+            for (final b in r.baselines) row('–', b, baseline: true),
+          ]),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          '$testNote'
+          'All models are scored on the same test days (trained ${_mdy(r.runAt)}). '
+          'Ranked by ${ModelRanking.metricLabels[_rankBy]}; ties go to WAPE, then MAE, RMSE, MAPE. '
+          'Green = best in that column. Baselines (grey) are not ranked: they are the bars to beat. '
+          'The daily rank-1 model (${d.ranking?.best?.label ?? r.best!.label}) feeds the forecast cards, chart and '
+          'plan on this page.${bestBeats == false ? ' Note: even the rank-1 model does NOT beat the 7-day baseline on '
+              '${ModelRanking.metricLabels[_rankBy]}.' : ''}${r.ranked.length < 5 ? ' Only ${r.ranked.length} of 5 models ran '
+              'in the last training (LSTM needs TensorFlow).' : ''}',
+          style: const TextStyle(fontSize: 11.5, color: _muted, height: 1.35),
+        ),
+      ]),
     );
   }
 

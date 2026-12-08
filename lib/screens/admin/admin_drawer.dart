@@ -9,7 +9,7 @@ import 'admin_emergency_reports_screen.dart';
 import '../payments/admin_payments_screen.dart';
 import '../payments/customers_screen.dart';
 import '../payments/damaged_gallons_screen.dart';
-import '../payments/transactions_ledger_screen.dart';
+import '../payments/scan_remittance_screen.dart';
 import '../payments/walk_in_screen.dart';
 
 const Color _navy = Color(0xFF03223F);
@@ -108,7 +108,7 @@ class AdminDrawer extends StatelessWidget {
                   tabItem(Icons.map_outlined, 'Live Driver Map', AdminNav.map),
                   tabItem(Icons.list_alt_outlined, 'Delivery Requests', AdminNav.requests),
                   tabItem(Icons.route_outlined, 'Delivery Schedule', AdminNav.schedule),
-                  tabItem(Icons.receipt_long_outlined, 'Sales / Reports', AdminNav.sales),
+                  tabItem(Icons.receipt_long_outlined, 'Sales Report (all sales)', AdminNav.sales),
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8, horizontal: 16),
                     child: Divider(color: Color(0xFF12385C)),
@@ -123,9 +123,9 @@ class AdminDrawer extends StatelessWidget {
                   ),
                   item(Icons.payments_outlined, 'Payments & Remittances',
                       () => _push(context, const AdminPaymentsScreen())),
-                  item(Icons.receipt_outlined, 'Transactions Ledger',
-                      () => _push(context, const TransactionsLedgerScreen())),
-                  item(Icons.storefront_outlined, 'Walk-in Sales', () => _push(context, const AdminWalkInScreen())),
+                  item(Icons.qr_code_scanner, 'Scan Remittance QR',
+                      () => _push(context, const ScanRemittanceScreen())),
+                  item(Icons.storefront_outlined, 'Walk-in & Direct Sales', () => _push(context, const AdminWalkInScreen())),
                   item(Icons.report_problem_outlined, 'Damaged Gallons',
                       () => _push(context, const DamagedGallonsScreen())),
                   const Padding(

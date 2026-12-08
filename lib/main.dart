@@ -9,7 +9,9 @@ import 'screens/auth/set_new_password_screen.dart';
 import 'screens/role_router.dart';
 import 'services/delivery_fee_service.dart';
 import 'services/driver_location_service.dart';
+import 'services/driver_notification_service.dart';
 import 'services/language_service.dart';
+import 'services/walk_in_outbox.dart';
 import 'theme/app_theme.dart';
 
 // Supabase project credentials. The anon key is public by design; the data is
@@ -34,6 +36,7 @@ Future<void> main() async {
   // Switching language in Settings redraws every open screen in the new language.
   LanguageService.currentLanguage.addListener(_redrawAll);
   AdminNotificationService.instance.navigatorKey = appNavigatorKey;
+  DriverNotificationService.instance.navigatorKey = appNavigatorKey;
   DeliveryFeeService.fetchRates(); // warm the price cache; screens refresh it too
 
   runApp(const WackySmartApp());
@@ -94,6 +97,8 @@ class _AuthGateState extends State<AuthGate> {
           // keeps running (or showing data) after logout.
           await DriverLocationService.instance.stop();
           await AdminNotificationService.instance.stop();
+          await DriverNotificationService.instance.stop();
+          await WalkInOutbox.instance.stop(); // unsent sales stay on the phone for that driver
           appNavigatorKey.currentState?.popUntil((r) => r.isFirst);
           _recoveringPassword = false;
           break;

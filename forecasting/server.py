@@ -11,8 +11,8 @@ Environment variables (set them on Render > your service > Environment):
     SUPABASE_URL           https://<project>.supabase.co
     SUPABASE_SERVICE_KEY   service_role key (Supabase > Project Settings > API). Never put it in the app.
     FORECAST_API_KEY       a NEW random key; the app is built with the same value
-    FORECAST_PRIMARY       lightgbm (default; fits Render free), xgboost, arima, linear,
-                           or lstm (needs TensorFlow + more RAM)
+    FORECAST_PRIMARY       auto (default: rank 1 by WAPE among the models that ran), or
+                           lightgbm, xgboost, arima, linear, lstm (LSTM needs TensorFlow + more RAM)
 
 Run locally:   uvicorn server:app --host 0.0.0.0 --port 8000
 """
@@ -34,7 +34,7 @@ SCRIPT = HERE / "wacky_forecast.py"
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SERVICE_KEY = os.environ.get("SUPABASE_SERVICE_KEY", "")
 API_KEY = os.environ.get("FORECAST_API_KEY", "")
-PRIMARY = os.environ.get("FORECAST_PRIMARY", "lightgbm")
+PRIMARY = os.environ.get("FORECAST_PRIMARY", "auto")
 
 app = FastAPI(title="WackySmart forecast server")
 

@@ -3,15 +3,32 @@
 Wacky Water demand forecasting and delivery scheduling.
 
 Models (daily total, all saved to `forecasts` and compared in `model_metrics`)
-  LSTM (primary), LightGBM, XGBoost, ARIMA (seasonal, 7-day cycle), Linear Regression,
-  plus a 7-day-average baseline (metrics only). Per-barangay: global LSTM + LightGBM.
+  LSTM, LightGBM, XGBoost, ARIMA (seasonal, 7-day cycle), Linear Regression.
+  Baselines (metrics only, never primary):
+    baseline     average of the previous 7 days
+    baseline_30  average of the previous 30 days
+    naive_1      yesterday's gallons
+    naive_7      same weekday last week
+  Per-barangay: global LSTM + LightGBM.
+
+Evaluation (every model and baseline is tested the same way, on the same test days)
+  Every model is trained on the days before --test-start and then tested on
+  --test-start -> --test-end (default: the last finished day). Three scopes, saved to model_metrics.scope:
+    daily_total    forecast 1 day ahead            (what the app shows as "tomorrow")
+    weekly_total   7-day total, forecast 7 days ahead recursively from every test day
+    monthly_total  30-day total, forecast 30 days ahead recursively from every test day
+  Weekly/monthly use only data before each starting day, exactly like the app's live forecast.
+  Ranking per scope: lowest WAPE, ties MAE, RMSE, MAPE. A Diebold-Mariano test shows whether
+  each model's daily errors really differ from the rank-1 model's.
 
 Data
-  daily_sales(sale_date, area, gallons, channel)   <- history: every gallon sold
-      channel = delivery (app orders, recorded by complete_delivery)
-              | walk_in (station / on-road sales) | manual_log (gallon_logs: historical / offline)
-      (or --csv with columns log_date,gallons,area[,channel])
-  The daily total uses every channel; per-barangay models and "last delivery" use
+  daily_sales(sale_date, area, gallons, channel, source)   <- history: every gallon sold
+      channel = delivery (app orders + direct orders) | walk_in | manual_log (gallon_logs)
+      source  = app_order | direct_order | walk_in | gallon_log   (supabase/12; the sale type)
+      (or --csv with columns log_date,gallons,area[,channel][,source])
+  The daily total every model learns from = ALL sources added up (app orders + direct orders +
+  walk-ins + gallon logs). The run prints each source's gallons and share; the app splits a
+  model's forecast by source with those shares. Per-barangay models and "last delivery" use
   deliveries + manual logs only (walk-ins happen at the station, not in the barangay).
 Writes
   forecasts(forecast_date, predicted_gallons, model_version, is_primary, created_at)  daily total, all models
@@ -52,7 +69,10 @@ LSTM_WINDOW = 14          # daily-total LSTM
 A_WINDOW = 28             # per-barangay models: days of history
 A_HORIZON = 14            # per-barangay models: days ahead (direct multi-step)
 SEED = 42
-TOTAL_H = 30             # daily-total direct model: days ahead (covers tomorrow, weeks 1-4, next 30 days)
+LSTM_SEEDS = 5            # daily-total LSTM: number of networks averaged (different random starts)
+LSTM_UNITS = 16           # daily-total LSTM: size of the LSTM layer
+LSTM_LEVEL_DAYS = 28      # daily-total LSTM predicts the deviation from this many days' average
+TOTAL_H = 30            # daily-total direct model: days ahead (covers tomorrow, weeks 1-4, next 30 days)
 
 # Exogenous features (holidays + weather). Filled by init_exog(); empty = models run without them.
 EXOG: pd.DataFrame | None = None
@@ -132,6 +152,28 @@ def _extract_barangay_series(df: pd.DataFrame) -> dict[str, pd.Series]:
 AREA_CHANNELS = {"delivery", "manual_log"}   # channels that describe demand IN a barangay
 
 
+SOURCE_LABELS = {"app_order": "App orders", "direct_order": "Direct orders",
+                 "walk_in": "Walk-ins", "gallon_log": "Gallon logs (historical)"}
+
+
+def report_sources(df: pd.DataFrame, days: int = 28) -> None:
+    """Print gallons per sale type (all history and the last `days` days). All of them are
+    added up into the daily total the models learn from."""
+    if "source" not in df.columns or df["source"].isna().all():
+        print("sale type: daily_sales has no 'source' column yet (run supabase/12): "
+              "all sales are still in the daily total.")
+        return
+    recent = df[df["log_date"] >= df["log_date"].max() - pd.Timedelta(days=days - 1)]
+    tot_all, tot_recent = df["gallons"].sum(), recent["gallons"].sum()
+    print(f"sale types in the daily total (all used for training; share of the last {days} days):")
+    for src, label in SOURCE_LABELS.items():
+        g_all = df.loc[df["source"] == src, "gallons"].sum()
+        g_rec = recent.loc[recent["source"] == src, "gallons"].sum()
+        share = g_rec / tot_recent * 100 if tot_recent > 0 else 0.0
+        print(f"  {label:26s} {g_all:9.0f} gal total  {g_rec:7.0f} gal recent ({share:4.1f}%)")
+    print(f"  {'all sources':26s} {tot_all:9.0f} gal total  {tot_recent:7.0f} gal recent")
+
+
 def _frame_to_series(df: pd.DataFrame) -> tuple[pd.Series, dict[str, pd.Series], dict[str, pd.Series]]:
     """-> (daily total of every channel, per-barangay demand, per-barangay deliveries)."""
     df["log_date"] = pd.to_datetime(df["log_date"])
@@ -139,7 +181,8 @@ def _frame_to_series(df: pd.DataFrame) -> tuple[pd.Series, dict[str, pd.Series],
     df = df.dropna(subset=["log_date", "gallons"])
     if "channel" not in df.columns:
         df["channel"] = "manual_log"
-    daily = df.groupby("log_date")["gallons"].sum().sort_index().astype(float)
+    report_sources(df)
+    daily = df.groupby("log_date")["gallons"].sum().sort_index().astype(float)   # every sale type
     area_df = df[df["channel"].isin(AREA_CHANNELS)]
     return daily, _extract_barangay_series(area_df), _extract_barangay_series(area_df)
 
@@ -150,11 +193,12 @@ def load_from_csv(path: str):
 
 
 def load_from_supabase(url: str, key: str):
-    rows = _rest_get(
-        f"{url}/rest/v1/daily_sales",
-        key,
-        {"select": "sale_date,gallons,area,channel", "order": "sale_date.asc"},
-    )
+    try:
+        rows = _rest_get(f"{url}/rest/v1/daily_sales", key,
+                         {"select": "sale_date,gallons,area,channel,source", "order": "sale_date.asc"})
+    except Exception:                       # before supabase/12 there is no `source` column
+        rows = _rest_get(f"{url}/rest/v1/daily_sales", key,
+                         {"select": "sale_date,gallons,area,channel", "order": "sale_date.asc"})
     if not rows:
         raise ValueError("No rows returned from daily_sales.")
     df = pd.DataFrame(rows).rename(columns={"sale_date": "log_date"})
@@ -403,6 +447,14 @@ def run_tree_model(factory, series, observed, test_dates, future_start, horizon,
     test = build_frame(series, observed, test_dates)
     back = pd.Series(np.maximum(model.predict(X_fn(test)), 0.0), index=test.index)
 
+    def test_row(hist, d):
+        return model.predict(X_fn(pd.DataFrame([features_for(hist, d)])))[0]
+
+    def fc(origin, h):
+        """h-day recursive forecast from `origin`, using only days before it (test model)."""
+        hist = series.loc[: origin - pd.Timedelta(days=1)]
+        return np.array(list(recursive_forecast(test_row, hist, origin, h).values()))
+
     all_dates = [d for d in series.index if d >= first and observed[d]]
     full = build_frame(series, observed, all_dates)
     final = factory()
@@ -413,7 +465,7 @@ def run_tree_model(factory, series, observed, test_dates, future_start, horizon,
         return final.predict(X_fn(row))[0]
 
     live = recursive_forecast(predict_row, series, future_start, horizon)
-    return back, live
+    return back, live, fc
 
 
 # --------------------------------------------------------------------------
@@ -459,82 +511,114 @@ def run_arima_model(series, observed, test_dates, future_start, horizon):
     one_step = res.apply(y).get_prediction(start=test_dates[0], end=test_dates[-1], dynamic=False)
     back = pd.Series(np.maximum(one_step.predicted_mean.to_numpy(), 0.0), index=test_dates)
 
+    def fc(origin, h):
+        """h-day forecast from `origin` with the test parameters, using only days before it."""
+        r = res.apply(y.loc[: origin - pd.Timedelta(days=1)])
+        return np.maximum(r.forecast(steps=h).to_numpy(), 0.0)
+
     full = SARIMAX(y, **cfg).fit(disp=False, maxiter=300)
     steps = (future_start - y.index[-1]).days + horizon - 1
-    fc = full.forecast(steps=steps)
-    live = {d: float(max(0.0, fc.loc[d])) for d in
-            [future_start + pd.Timedelta(days=k) for k in range(horizon)] if d in fc.index}
-    return back, live
+    f_all = full.forecast(steps=steps)
+    live = {d: float(max(0.0, f_all.loc[d])) for d in
+            [future_start + pd.Timedelta(days=k) for k in range(horizon)] if d in f_all.index}
+    return back, live, fc
 
 
 # --------------------------------------------------------------------------
-# NEW: LSTM for the daily total (primary)
+# LSTM for the daily total
 # --------------------------------------------------------------------------
-def run_lstm_model(series, observed, test_dates, future_start, horizon):
-    """Same contract as run_tree_model: returns (backtest predictions, live forecast)."""
+def run_lstm_model(series, observed, test_dates, future_start, horizon,
+                   n_seeds: int | None = None, units: int | None = None):
+    """LSTM that predicts how far a day will be ABOVE or BELOW the average of the previous 28 days
+    (the level comes for free; the network learns weekday, holiday and weather effects on top).
+    Huber loss (close to absolute error, which WAPE/MAE measure). n_seeds networks with different
+    random starts are averaged, which makes the result stable on a small data set.
+    Same contract as run_tree_model: returns (backtest predictions, live forecast, fc)."""
     import tensorflow as tf
     from tensorflow.keras import Model, layers
 
+    n_seeds = n_seeds or LSTM_SEEDS
+    units = units or LSTM_UNITS
     W = LSTM_WINDOW
     vals = series.values.astype(float)
     idx = series.index
-    dow = idx.dayofweek.values
     scale = max(float(series[observed].mean()), 1.0)
-
     k_ex = len(EXOG_COLS)
 
-    def x_seq(v, dates):
+    def x_seq(v, dates):                     # last W days: gallons, weekday, holidays/weather
         dates = pd.DatetimeIndex(dates)
         a = 2 * np.pi * dates.dayofweek.values / 7
-        base = np.stack([np.asarray(v) / scale, np.sin(a), np.cos(a)], 1)
+        base = np.stack([np.asarray(v, float) / scale, np.sin(a), np.cos(a)], 1)
         return np.concatenate([base, exog_matrix(dates)], 1)
 
-    def dec(day):
+    def dec(day, hist):                      # target day: weekday, 7-day level, holidays/weather
         a = 2 * np.pi * day.dayofweek / 7
-        return [np.sin(a), np.cos(a)] + list(exog_matrix([day])[0])
+        return [np.sin(a), np.cos(a), float(np.mean(hist[-7:])) / scale] + list(exog_matrix([day])[0])
+
+    def level(hist):                         # the network predicts the deviation from this average.
+        return float(np.mean(hist[-LSTM_LEVEL_DAYS:]))   # 28 days: steady, so 30-day forecasts do not drift
 
     def make_xy(positions):
         X = np.array([x_seq(vals[i - W:i], idx[i - W:i]) for i in positions], dtype="float32")
-        D = np.array([dec(idx[i]) for i in positions], dtype="float32")
-        y = np.array([vals[i] / scale for i in positions], dtype="float32")
-        return X, D, y
+        D = np.array([dec(idx[i], vals[:i]) for i in positions], dtype="float32")
+        L = np.array([level(vals[:i]) for i in positions])
+        y = ((vals[positions] - L) / scale).astype("float32")
+        return X, D, y, L
 
-    def fit(positions):
-        tf.keras.utils.set_random_seed(SEED)
+    def fit_one(X, D, y, seed):
+        tf.keras.utils.set_random_seed(seed)
         seq = layers.Input((W, 3 + k_ex))
-        d = layers.Input((2 + k_ex,))
-        h = layers.LSTM(32)(seq)
-        z = layers.Dense(32, activation="relu")(layers.Concatenate()([h, d]))
+        d = layers.Input((3 + k_ex,))
+        h = layers.LSTM(units, dropout=0.1)(seq)
+        z = layers.Dense(16, activation="relu")(layers.Concatenate()([h, d]))
+        z = layers.Dropout(0.2)(z)
         m = Model([seq, d], layers.Dense(1)(z))
-        m.compile(optimizer=tf.keras.optimizers.Adam(1e-3), loss="mse")
-        X, D, y = make_xy(positions)
-        cut = int(len(y) * 0.85)
+        m.compile(optimizer=tf.keras.optimizers.Adam(1e-3), loss=tf.keras.losses.Huber(delta=0.5))
+        cut = int(len(y) * 0.85)             # last 15% of the training days = validation (early stopping)
         m.fit([X[:cut], D[:cut]], y[:cut], validation_data=([X[cut:], D[cut:]], y[cut:]),
-              epochs=150, batch_size=32, verbose=0,
-              callbacks=[tf.keras.callbacks.EarlyStopping(patience=15, restore_best_weights=True)])
+              epochs=200, batch_size=32, verbose=0,
+              callbacks=[tf.keras.callbacks.EarlyStopping(patience=20, restore_best_weights=True)])
         return m
 
-    first_pos = W
+    def fit(positions):
+        X, D, y, _ = make_xy(positions)
+        return [fit_one(X, D, y, SEED + s) for s in range(n_seeds)]
+
+    def predict(models, X, D, L):
+        X, D = tf.constant(X, tf.float32), tf.constant(D, tf.float32)
+        r = np.mean([m([X, D], training=False).numpy().ravel() for m in models], axis=0)
+        return np.maximum(L + r * scale, 0.0)
+
+    def recursive(models, hist_v, hist_d, start, h):
+        hv, hd, out = list(hist_v), list(hist_d), []
+        for k in range(h):
+            d = start + pd.Timedelta(days=k)
+            x = x_seq(hv[-W:], hd[-W:])[None].astype("float32")
+            dd = np.array([dec(d, hv)], dtype="float32")
+            yhat = float(predict(models, x, dd, np.array([level(hv)]))[0])
+            out.append(yhat)
+            hv.append(yhat)
+            hd.append(d)
+        return out
+
+    first_pos = 28                           # 28 days of history for the 28-day level
     test_pos = list(idx.get_indexer(test_dates))
     train_pos = [i for i in range(first_pos, len(idx)) if observed.iloc[i] and i < test_pos[0]]
     if not train_pos:
         train_pos = [i for i in range(first_pos, len(idx)) if observed.iloc[i]]
-    m = fit(train_pos)
-    Xt, Dt, _ = make_xy(test_pos)
-    back = pd.Series(np.maximum(m.predict([Xt, Dt], verbose=0).ravel() * scale, 0.0), index=test_dates)
+    models = fit(train_pos)
+    Xt, Dt, _, Lt = make_xy(test_pos)
+    back = pd.Series(predict(models, Xt, Dt, Lt), index=test_dates)
 
-    m_full = fit([i for i in range(first_pos, len(idx)) if observed.iloc[i]])
-    hist_v, hist_d = list(vals), list(idx)
-    live = {}
-    for k in range(horizon):
-        d = future_start + pd.Timedelta(days=k)
-        x = x_seq(hist_v[-W:], hist_d[-W:])[None].astype("float32")
-        yhat = float(max(0.0, m_full.predict([x, np.array([dec(d)], dtype="float32")],
-                                             verbose=0)[0, 0] * scale))
-        live[d] = yhat
-        hist_v.append(yhat)
-        hist_d.append(d)
-    return back, live
+    def fc(origin, h):
+        """h-day recursive forecast from `origin`, using only days before it (test model)."""
+        p = idx.get_loc(origin)
+        return np.array(recursive(models, vals[:p], idx[:p], origin, h))
+
+    models_full = fit([i for i in range(first_pos, len(idx)) if observed.iloc[i]])
+    live_vals = recursive(models_full, vals, idx, future_start, horizon)
+    live = {future_start + pd.Timedelta(days=k): v for k, v in enumerate(live_vals)}
+    return back, live, fc
 
 
 # --------------------------------------------------------------------------
@@ -771,6 +855,29 @@ def build_delivery_schedule(demand: pd.DataFrame, last_delivery: dict, forecast:
 MAPE_MIN_SHARE = 0.3   # MAPE only counts days with at least 30% of a normal (median) day's gallons
 
 
+def backtest_rows(run_at: str, name: str, back: pd.Series, series: pd.Series, observed: pd.Series) -> list[dict]:
+    """One row per test day with sales: the model's test prediction and what was really sold.
+    Saved to model_backtest (supabase/13) so the app can compare every model day by day."""
+    return [{"run_at": run_at, "model_version": name, "forecast_date": str(d.date()),
+             "predicted_gallons": round(float(back[d]), 2), "actual_gallons": round(float(series[d]), 2)}
+            for d in back.index if bool(observed.get(d, False))]
+
+
+def save_backtest(url: str, key: str, rows: list[dict]) -> None:
+    if not rows:
+        return
+    try:
+        post(url, key, "model_backtest", rows, "run_at,model_version,forecast_date", False)
+        print(f"saved {len(rows)} model_backtest rows (day-by-day test) to Supabase")
+    except Exception as e:
+        print(f"model_backtest not saved ({e}). Run supabase/13_model_backtest_days.sql to create it.")
+
+
+def rank_key(m: dict) -> tuple:
+    """Model ranking: lowest WAPE first; ties go to MAE, then RMSE, then MAPE (same as the app)."""
+    return (m["wape"], m["mae"], m["rmse"], m["mape"])
+
+
 def metrics(actual: pd.Series, pred: pd.Series) -> dict:
     """MAPE divides each error by that day's gallons, so one day with 5 gal sold and 200 forecast
     counts as a 3900% error and swamps the average. MAPE therefore skips very low days
@@ -787,10 +894,13 @@ def metrics(actual: pd.Series, pred: pd.Series) -> dict:
 TEST_START = "2026-11-03"   # every model is tested on the same days: this date -> the last finished day
 
 
-def test_window(series: pd.Series, start: str = TEST_START) -> list:
-    """Test days = start -> last day. Models train on the days before start, then retrain on everything."""
+def test_window(series: pd.Series, start: str = TEST_START, end: str | None = None) -> list:
+    """Test days = start -> end (default: the last finished day). Models train on the days before
+    start, are tested on these days, then retrain on everything for the live forecast.
+    Use --test-end only to tune settings on an earlier period without touching the real test days."""
     s = pd.Timestamp(start)
-    dates = [d for d in series.index if d >= s]
+    e = pd.Timestamp(end) if end else series.index[-1]
+    dates = [d for d in series.index if s <= d <= e]
     if len(dates) < 7 or series.index.get_loc(dates[0]) < LSTM_WINDOW + 28:
         raise SystemExit(f"Test start {start} leaves too little data: need 7+ test days and "
                          f"{LSTM_WINDOW + 28}+ training days before it.")
@@ -806,6 +916,172 @@ def report_low_days(series: pd.Series, observed: pd.Series, test_dates: list) ->
         print(f"{len(low)} test day(s) below {floor:.0f} gal (30% of a normal day), left out of MAPE only: "
               + ", ".join(f"{d.date()} {v:.0f}" for d, v in low.items()))
         print("  -> check these days in the app: closed, half day, or sales not logged?")
+
+
+# --------------------------------------------------------------------------
+# Baselines, weekly/monthly backtest, significance test, full evaluation
+# --------------------------------------------------------------------------
+BASELINES = {   # name -> description. Metrics only, never ranked or primary. Every model should beat them.
+    "baseline": "average of previous 7 days",
+    "baseline_30": "average of previous 30 days",
+    "naive_1": "yesterday's gallons",
+    "naive_7": "same weekday last week",
+}
+SCOPES = [("daily_total", 1, "1 day ahead"),          # (model_metrics.scope, days, description)
+          ("weekly_total", 7, "7-day total"),
+          ("monthly_total", 30, "30-day total")]
+
+
+def baseline_forecast(name: str, hist, h: int) -> np.ndarray:
+    """Forecast h days after `hist` (array of past daily gallons) with a baseline rule."""
+    hist = np.asarray(hist, float)
+    if name == "naive_7":                              # repeat last week day by day
+        last7 = hist[-7:]
+        return np.array([last7[k % len(last7)] for k in range(h)])
+    n = {"naive_1": 1, "baseline": 7, "baseline_30": 30}[name]
+    return np.full(h, float(hist[-n:].mean()))
+
+
+def run_baseline(name, series, observed, test_dates, future_start, horizon):
+    """Same contract as the models: (1-day-ahead test predictions, live forecast, fc)."""
+    vals, idx = series.values.astype(float), series.index
+    back = pd.Series([baseline_forecast(name, vals[:idx.get_loc(d)], 1)[0] for d in test_dates],
+                     index=test_dates)
+
+    def fc(origin, h):
+        return baseline_forecast(name, vals[:idx.get_loc(origin)], h)
+
+    live_v = baseline_forecast(name, vals, horizon)
+    live = {future_start + pd.Timedelta(days=k): float(v) for k, v in enumerate(live_v)}
+    return back, live, fc
+
+
+def horizon_metrics(fc, series: pd.Series, observed: pd.Series, test_dates: list, h: int) -> dict | None:
+    """Real h-day test: from every test day that still has h test days after it, forecast h days
+    using only the days before it, then compare the forecast total with the actual total
+    (both summed over the days that have sales logged). None if the test period is shorter than h."""
+    last = test_dates[-1]
+    act, pred = [], []
+    for o in test_dates:
+        days = pd.date_range(o, periods=h, freq="D")
+        if days[-1] > last:
+            break
+        m = observed.loc[days].to_numpy()
+        if not m.any():
+            continue
+        p = np.asarray(fc(o, h), float)
+        act.append(float(series.loc[days].to_numpy()[m].sum()))
+        pred.append(float(p[m].sum()))
+    if not act:
+        return None
+    return metrics(pd.Series(act), pd.Series(pred))
+
+
+def dm_test(err_a: np.ndarray, err_b: np.ndarray) -> float:
+    """Diebold-Mariano test (Harvey-Leybourne-Newbold small-sample correction) on absolute daily
+    errors. Returns the p-value: below 0.05 = the two models' accuracy really differs."""
+    d = np.abs(np.asarray(err_a, float)) - np.abs(np.asarray(err_b, float))
+    n = len(d)
+    if n < 3 or np.allclose(d, d[0]):
+        return 1.0
+    stat = d.mean() / np.sqrt(d.var(ddof=0) / n)
+    stat *= np.sqrt((n - 1) / n)                       # HLN correction for 1-step-ahead forecasts
+    try:
+        from scipy.stats import t
+        return float(2 * t.sf(abs(stat), n - 1))
+    except Exception:                                  # no scipy: normal approximation
+        from math import erfc, sqrt
+        return float(erfc(abs(stat) / sqrt(2)))
+
+
+MODEL_RUNNERS = {
+    "lstm": lambda *a: run_lstm_model(*a),
+    "lightgbm": lambda *a: run_tree_model(make_lightgbm, *a),
+    "xgboost": lambda *a: run_tree_model(make_xgboost, *a),
+    "arima": lambda *a: run_arima_model(*a),
+    "linear": lambda *a: run_linear_model(*a),
+}
+
+
+def evaluate_all(models: list[str], series: pd.Series, observed: pd.Series, test_dates: list,
+                 future_start: pd.Timestamp, horizon: int, now_iso: str) -> dict:
+    """Train and test every model and baseline on the same days, in every scope.
+    Returns dict(scores={scope: {name: metrics}}, live={name: {date: gallons}},
+                 metric_rows=[model_metrics rows], bt_rows=[model_backtest rows],
+                 ranking={scope: [model names, best first]}, errors={name: daily errors})."""
+    scores = {s: {} for s, _, _ in SCOPES}
+    live_all, metric_rows, bt_rows, errors = {}, [], [], {}
+    n_test = len(test_dates)
+    for name in [*models, *BASELINES]:
+        try:
+            if name in BASELINES:
+                back, live, fc = run_baseline(name, series, observed, test_dates, future_start, horizon)
+            else:
+                back, live, fc = MODEL_RUNNERS[name](series, observed, test_dates, future_start, horizon)
+        except Exception as e:                       # ImportError (tensorflow/xgboost) or fit failure
+            print(f"{name:11s} SKIPPED: {skip_reason(e)}")
+            continue
+        live_all[name] = live
+        mask = observed.loc[back.index]
+        actual = series.loc[back.index][mask]
+        errors[name] = (actual - back[mask]).to_numpy()
+        bt_rows += backtest_rows(now_iso, name, back, series, observed)
+        for scope, h, _ in SCOPES:
+            if h == 1:
+                m = metrics(actual, back[mask])
+            elif h <= n_test:
+                m = horizon_metrics(fc, series, observed, test_dates, h)
+            else:
+                m = None
+            if m is None:
+                continue
+            scores[scope][name] = m
+            metric_rows.append({"run_at": now_iso, "model_version": name, "scope": scope,
+                                "mae": round(m["mae"], 3), "rmse": round(m["rmse"], 3),
+                                "mape": round(m["mape"], 3), "wape": round(m["wape"], 3), "n": m["n"]})
+        d = scores["daily_total"].get(name)
+        if d:
+            print(f"{name:11s} {'tested' if name in BASELINES else 'trained'}  daily WAPE {d['wape']:5.1f}%  MAE {d['mae']:7.2f}  "
+                  f"RMSE {d['rmse']:7.2f}  MAPE {d['mape']:5.1f}%  (n={d['n']})")
+    ranking = {s: sorted((n for n in models if n in scores[s]), key=lambda n: rank_key(scores[s][n]))
+               for s, _, _ in SCOPES}
+    return dict(scores=scores, live=live_all, metric_rows=metric_rows, bt_rows=bt_rows,
+                ranking=ranking, errors=errors)
+
+
+def print_rankings(ev: dict, test_dates: list) -> None:
+    """One table per scope: models ranked (WAPE, ties MAE, RMSE, MAPE), then the baselines."""
+    best_base = lambda sc: min((b for b in BASELINES if b in sc), key=lambda b: sc[b]["wape"], default=None)
+    for scope, h, label in SCOPES:
+        sc, rk = ev["scores"][scope], ev["ranking"][scope]
+        if not rk:
+            print(f"\n{scope}: skipped (needs at least {h} test days, have {len(test_dates)})")
+            continue
+        n = sc[rk[0]]["n"]
+        note = "" if h == 1 else f", {n} overlapping windows"
+        if h > 1 and n < 10:
+            note += " - few windows: treat this ranking as indicative only"
+        print(f"\n{scope} ({label}{note}). Lower is better.")
+        print(f"  {'#':>2}  {'model':11s} {'WAPE':>6} {'MAE':>8} {'RMSE':>8} {'MAPE':>6}"
+              + ("   DM p vs #1" if h == 1 else ""))
+        for i, name in enumerate(rk, 1):
+            m = sc[name]
+            dm = ""
+            if h == 1:
+                dm = "         -" if i == 1 else f"  {dm_test(ev['errors'][name], ev['errors'][rk[0]]):10.3f}"
+            print(f"  {i:>2}  {name:11s} {m['wape']:5.1f}% {m['mae']:8.1f} {m['rmse']:8.1f} {m['mape']:5.1f}%{dm}")
+        for b in BASELINES:
+            if b in sc:
+                m = sc[b]
+                print(f"   -  {b:11s} {m['wape']:5.1f}% {m['mae']:8.1f} {m['rmse']:8.1f} {m['mape']:5.1f}%"
+                      f"   ({BASELINES[b]})")
+        bb = best_base(sc)
+        if bb:
+            beat = [nm for nm in rk if sc[nm]["wape"] < sc[bb]["wape"]]
+            print(f"  {len(beat)}/{len(rk)} models beat the best baseline ({bb}, WAPE {sc[bb]['wape']:.1f}%)")
+        if h == 1 and len(rk) > 1:
+            print("  DM p = Diebold-Mariano test against rank 1: below 0.05 means the difference is real,"
+                  " above 0.05 means it may be chance.")
 
 
 def post(url: str, key: str, table: str, rows: list[dict], on_conflict: str | None, ignore_duplicates: bool):
@@ -851,8 +1127,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", help="read a CSV (log_date,gallons,area[,channel]) instead of Supabase")
     ap.add_argument("--test-start", default=TEST_START,
-                    help="first test day (YYYY-MM-DD); every model is tested from here to the last finished day")
-    ap.add_argument("--primary", choices=["lstm", "lightgbm", "xgboost", "arima", "linear"], default="lstm")
+                    help="first test day (YYYY-MM-DD); every model is tested from here to --test-end")
+    ap.add_argument("--test-end", default=None,
+                    help="last test day (default: the last finished day). Set it only to tune on an earlier period")
+    ap.add_argument("--lstm-seeds", type=int, default=LSTM_SEEDS,
+                    help="LSTM networks averaged (default 5; 1 = fastest, less stable)")
+    ap.add_argument("--primary", choices=["auto", "lstm", "lightgbm", "xgboost", "arima", "linear"], default="auto",
+                    help="model marked is_primary (Delivery Schedule, per-barangay). auto = rank 1 by WAPE "
+                         "(ties: MAE, RMSE, MAPE) among the models that ran")
     ap.add_argument("--dry-run", action="store_true", help="write CSVs instead of posting to Supabase")
     ap.add_argument("--out", default="forecast_output")
     ap.add_argument("--schedule-date", help="YYYY-MM-DD to schedule from daily_area_demand")
@@ -863,6 +1145,7 @@ def main():
     ap.add_argument("--requested-csv", help="requested demand CSV (log_date,gallons,area) instead of daily_area_demand")
     ap.add_argument("--no-weather", action="store_true", help="skip the Open-Meteo weather download")
     args = ap.parse_args()
+    globals()["LSTM_SEEDS"] = max(1, args.lstm_seeds)
 
     url = normalize_supabase_url(os.environ.get("SUPABASE_URL", ""))
     key = os.environ.get("SUPABASE_SERVICE_KEY", "")
@@ -910,7 +1193,7 @@ def main():
         print(f"{n_gap} day(s) in the range have no logs at all: interpolated for features, "
               f"excluded from daily scoring.")
     known = req_daily[req_daily.index > last] if req_daily is not None else None
-    test_dates = test_window(series, args.test_start)
+    test_dates = test_window(series, args.test_start, args.test_end)
 
     print(f"{len(daily)} logged days, {series.index[0].date()} -> {last.date()}")
     print(f"train {series.index[0].date()} -> {(test_dates[0] - pd.Timedelta(days=1)).date()}, "
@@ -918,51 +1201,33 @@ def main():
           f"then every model retrains on all days and forecasts {horizon}d")
     report_low_days(series, observed, test_dates)
 
-    # ---------------- daily total: 5 models ----------------
-    runners = {
-        "lstm": lambda: run_lstm_model(series, observed, test_dates, future_start, horizon),
-        "lightgbm": lambda: run_tree_model(make_lightgbm, series, observed, test_dates, future_start, horizon),
-        "xgboost": lambda: run_tree_model(make_xgboost, series, observed, test_dates, future_start, horizon),
-        "arima": lambda: run_arima_model(series, observed, test_dates, future_start, horizon),
-        "linear": lambda: run_linear_model(series, observed, test_dates, future_start, horizon),
-    }
+    # ---------------- daily total: 5 models + 4 baselines, tested daily / weekly / monthly ----------
+    runners = list(MODEL_RUNNERS)
     now_iso = datetime.now(timezone.utc).isoformat()
+    ev = evaluate_all(runners, series, observed, test_dates, future_start, horizon, now_iso)
+    print_rankings(ev, test_dates)
+    metric_rows, bt_rows = ev["metric_rows"], ev["bt_rows"]
+    ranking = ev["ranking"]["daily_total"]
+
     forecast_rows: list[dict] = []
-    metric_rows: list[dict] = []
-    for name, fn in runners.items():
-        try:
-            back, live = fn()
-        except Exception as e:                       # ImportError (tensorflow/xgboost) or fit failure
-            print(f"{name:9s} SKIPPED: {skip_reason(e)}")
-            continue
-        mask = observed.loc[back.index]
-        m = metrics(series.loc[back.index][mask], back[mask])
-        print(f"{name:9s} MAE {m['mae']:7.2f}  RMSE {m['rmse']:7.2f}  MAPE {m['mape']:5.1f}%  "
-              f"WAPE {m['wape']:5.1f}%  (n={m['n']})")
-        metric_rows.append({"run_at": now_iso, "model_version": name, "scope": "daily_total",
-                            "mae": round(m["mae"], 3), "rmse": round(m["rmse"], 3), "mape": round(m["mape"], 3),
-                            "wape": round(m["wape"], 3), "n": m["n"]})
-        for d, v in live.items():
+    for name in runners:                                  # baselines are not saved as forecasts
+        for d, v in ev["live"].get(name, {}).items():
             forecast_rows.append({"forecast_date": str(d.date()), "predicted_gallons": round(float(v), 2),
                                   "model_version": name, "is_primary": False, "created_at": now_iso})
 
-    # Baseline: average of the previous 7 days. Every model should beat it (saved for the app/thesis).
-    base = series.shift(1).rolling(7, min_periods=1).mean().loc[test_dates]
-    bmask = observed.loc[test_dates]
-    bm = metrics(series.loc[test_dates][bmask], base[bmask])
-    print(f"{'baseline':9s} MAE {bm['mae']:7.2f}  RMSE {bm['rmse']:7.2f}  MAPE {bm['mape']:5.1f}%  "
-          f"WAPE {bm['wape']:5.1f}%  (n={bm['n']})  <- average of previous 7 days")
-    metric_rows.append({"run_at": now_iso, "model_version": "baseline", "scope": "daily_total",
-                        "mae": round(bm["mae"], 3), "rmse": round(bm["rmse"], 3), "mape": round(bm["mape"], 3),
-                        "wape": round(bm["wape"], 3), "n": bm["n"]})
-
-    # The app shows the row marked is_primary. Use --primary when it ran, else the first model that did.
+    # is_primary: daily rank 1 (--primary auto), or the --primary model when it ran.
     ran = {r["model_version"] for r in forecast_rows}
-    daily_primary = args.primary if args.primary in ran else next((n for n in runners if n in ran), None)
+    if args.primary != "auto" and args.primary in ran:
+        daily_primary = args.primary
+    else:
+        daily_primary = ranking[0] if ranking else None
     for r in forecast_rows:
         r["is_primary"] = r["model_version"] == daily_primary
     if daily_primary:
-        print(f"model used for the Dashboard and Delivery Schedule: {daily_primary} (the Forecast screen shows all 5)")
+        wk = ev["ranking"]["weekly_total"][:1]
+        mo = ev["ranking"]["monthly_total"][:1]
+        print(f"\nmodel marked primary (Delivery Schedule): {daily_primary} (daily rank 1). "
+              f"Weekly rank 1: {wk[0] if wk else '-'}, monthly rank 1: {mo[0] if mo else '-'}.")
 
     # ---------------- weekly / monthly totals (from each model's daily forecast, no extra training) ----
     summary_rows: list[dict] = []
@@ -989,7 +1254,7 @@ def main():
     if len(by_barangay) >= 2:
         panel = build_area_panel(by_barangay, observed)
         if len(panel) >= A_WINDOW + A_HORIZON + 30:
-            primary = args.primary
+            primary = daily_primary if args.primary == "auto" else args.primary
             preds = area_forecast(panel, ["lstm", "lightgbm"])
             primary = primary if primary in preds else next(iter(preds), None)
             print(f"per-barangay primary model: {primary}")
@@ -1028,6 +1293,7 @@ def main():
         pd.DataFrame(area_rows).to_csv(f"{args.out}/area_forecasts.csv", index=False)
         pd.DataFrame(summary_rows).to_csv(f"{args.out}/forecast_summaries.csv", index=False)
         pd.DataFrame(metric_rows).to_csv(f"{args.out}/model_metrics.csv", index=False)
+        pd.DataFrame(bt_rows).to_csv(f"{args.out}/model_backtest.csv", index=False)
         if schedule_rows:
             pd.DataFrame(schedule_rows).to_csv(f"{args.out}/delivery_schedule.csv", index=False)
         print(f"wrote CSVs to {args.out}/")
@@ -1053,6 +1319,7 @@ def main():
     if metric_rows:
         post(url, key, "model_metrics", metric_rows, "run_at,model_version,scope", False)
         print("saved model_metrics to Supabase")
+    save_backtest(url, key, bt_rows)
 
 
 if __name__ == "__main__":

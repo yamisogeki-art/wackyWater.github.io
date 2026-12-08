@@ -10,6 +10,8 @@ import 'package:final1/constants/service_areas.dart';
 import 'package:final1/services/delivery_fee_service.dart';
 import 'package:final1/utils/format.dart';
 import 'package:final1/utils/validators.dart';
+import 'package:final1/screens/payments/remittance_code.dart';
+import 'package:final1/services/walk_in_outbox.dart';
 
 void main() {
   group('Service areas', () {
@@ -125,6 +127,49 @@ void main() {
     test('unknown text falls back to English', () {
       LanguageService.currentLanguage.value = AppLanguage.bisaya;
       expect(tr('Some new text'), 'Some new text');
+    });
+  });
+
+  group('QR remittance code', () {
+    test('reads the QR text and typed codes', () {
+      expect(parseRemitCode('WACKY-REMIT:AB12CD34EF'), 'AB12CD34EF');
+      expect(parseRemitCode('ab12c-d34ef'), 'AB12CD34EF');
+      expect(parseRemitCode(' wacky-remit:ab12cd34ef '), 'AB12CD34EF');
+    });
+    test('rejects other QR codes', () {
+      expect(parseRemitCode('https://example.com'), isNull);
+      expect(parseRemitCode('AB12CD34'), isNull);
+      expect(parseRemitCode('ZZ12CD34EF'), isNull);
+      expect(parseRemitCode(null), isNull);
+    });
+    test('pretty form and QR data round-trip', () {
+      expect(prettyRemitCode('AB12CD34EF'), 'AB12C-D34EF');
+      expect(parseRemitCode(remitQrData('AB12CD34EF')), 'AB12CD34EF');
+    });
+  });
+
+  group('Offline walk-in queue', () {
+    test('each sale gets its own UUID v4', () {
+      final ids = List.generate(200, (_) => WalkInOutbox.newClientId()).toSet();
+      expect(ids.length, 200);
+      final re = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+      expect(ids.every(re.hasMatch), isTrue);
+    });
+    test('a saved sale survives the trip to the phone storage and back', () {
+      final p = PendingSale({
+        'client_id': 'abc',
+        'gallons': 3,
+        'collected_amount': null,
+        '_total_estimate': 75.0,
+        'sale_type': 'direct_delivery',
+        'sold_at': '2026-12-08T01:00:00.000Z',
+      }, error: 'too old');
+      final back = PendingSale.fromJson(p.toJson());
+      expect(back.clientId, 'abc');
+      expect(back.isDirect, isTrue);
+      expect(back.cash, 75.0); // paid in full: shows the estimate
+      expect(back.gallons, 3);
+      expect(back.error, 'too old');
     });
   });
 }

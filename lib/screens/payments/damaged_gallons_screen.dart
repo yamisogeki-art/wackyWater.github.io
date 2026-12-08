@@ -3,8 +3,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'date_range_filter_bar.dart';
 import 'schema_config.dart';
 
-/// Record damaged / defective gallons against a specific customer account, and review them by
-/// date and by customer.
+/// Record damaged / defective gallons against a customer, and review them by date and by customer.
+/// The customer can be an app customer (profiles) or a direct-order customer: a name from the
+/// drivers' direct deliveries (walk_in_sales, sale_type = 'direct_delivery'), or a new name typed in.
+/// Direct customers have no account, so customer_id is empty (supabase/12_sales_report_and_qr_only.sql).
 class DamagedGallonsScreen extends StatefulWidget {
   const DamagedGallonsScreen({super.key});
 
@@ -18,7 +20,8 @@ class _DamagedGallonsScreenState extends State<DamagedGallonsScreen> {
   final _qty = TextEditingController(text: '1');
   final _note = TextEditingController();
   String _reason = _reasons.first;
-  Map<String, dynamic>? _customer;
+  Map<String, dynamic>? _customer; // {id, name, type: app | direct}
+  String _typed = ''; // text in the customer box (a new direct customer if nothing is picked)
   bool _saving = false;
   Key _pickerKey = UniqueKey();
 
@@ -42,13 +45,33 @@ class _DamagedGallonsScreenState extends State<DamagedGallonsScreen> {
     super.dispose();
   }
 
+  /// App customers + direct-order customers, each with 'type' = app | direct.
   Future<List<Map<String, dynamic>>> _loadCustomers() async {
     final rows = await _db
         .from(kCustomersTable)
         .select('id, $kCustomerNameCol')
         .eq(kCustomerRoleCol, kCustomerRoleValue)
         .order(kCustomerNameCol);
-    return List<Map<String, dynamic>>.from(rows);
+    final out = [
+      for (final r in List<Map<String, dynamic>>.from(rows))
+        {'id': r['id'], 'name': '${r[kCustomerNameCol] ?? ''}'.trim(), 'type': 'app'},
+    ];
+    try {
+      final direct = await _db
+          .from('walk_in_sales')
+          .select('customer_name, area')
+          .eq('sale_type', 'direct_delivery')
+          .not('customer_name', 'is', null)
+          .order('sold_at', ascending: false)
+          .limit(1000);
+      final seen = <String>{};
+      for (final r in List<Map<String, dynamic>>.from(direct)) {
+        final name = '${r['customer_name'] ?? ''}'.trim();
+        if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
+        out.add({'id': null, 'name': name, 'type': 'direct', 'area': r['area']});
+      }
+    } catch (_) {} // direct deliveries need supabase/11; app customers still work
+    return out..removeWhere((c) => '${c['name']}'.isEmpty);
   }
 
   Future<List<Map<String, dynamic>>> _load() async {
@@ -64,8 +87,12 @@ class _DamagedGallonsScreenState extends State<DamagedGallonsScreen> {
 
   Future<void> _save() async {
     final qty = int.tryParse(_qty.text.trim());
-    if (_customer == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose the customer first.')));
+    // Nothing picked but a name typed = a new direct-order customer (no app account).
+    final customer = _customer ??
+        (_typed.trim().length >= 2 ? {'id': null, 'name': _typed.trim(), 'type': 'direct'} : null);
+    if (customer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Pick a customer from the list, or type the direct customer\'s name.')));
       return;
     }
     if (qty == null || qty <= 0) {
@@ -75,8 +102,9 @@ class _DamagedGallonsScreenState extends State<DamagedGallonsScreen> {
     setState(() => _saving = true);
     try {
       await _db.from('damaged_gallons').insert({
-        'customer_id': _customer!['id'],
-        'customer_name': _customer![kCustomerNameCol],
+        'customer_id': customer['id'],
+        'customer_name': customer['name'],
+        'customer_type': customer['type'],
         'quantity': qty,
         'reason': _reason,
         'note': _note.text.trim().isEmpty ? null : _note.text.trim(),
@@ -84,6 +112,7 @@ class _DamagedGallonsScreenState extends State<DamagedGallonsScreen> {
       if (!mounted) return;
       setState(() {
         _customer = null;
+        _typed = '';
         _pickerKey = UniqueKey(); // clears the customer box
         _qty.text = '1';
         _note.clear();
@@ -118,21 +147,58 @@ class _DamagedGallonsScreenState extends State<DamagedGallonsScreen> {
                 final list = snap.data ?? [];
                 return Autocomplete<Map<String, dynamic>>(
                   key: _pickerKey,
-                  displayStringForOption: (o) => '${o[kCustomerNameCol] ?? ''}',
+                  displayStringForOption: (o) => '${o['name'] ?? ''}',
                   optionsBuilder: (v) {
                     final t = v.text.trim().toLowerCase();
                     if (t.isEmpty) return const Iterable<Map<String, dynamic>>.empty();
-                    return list.where((c) => '${c[kCustomerNameCol]}'.toLowerCase().contains(t)).take(8);
+                    return list.where((c) => '${c['name']}'.toLowerCase().contains(t)).take(10);
                   },
-                  onSelected: (o) => _customer = o,
+                  optionsViewBuilder: (context, onSelected, options) => Align(
+                    alignment: Alignment.topLeft,
+                    child: Material(
+                      elevation: 4,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 280, maxWidth: 380),
+                        child: ListView(
+                          padding: EdgeInsets.zero,
+                          shrinkWrap: true,
+                          children: [
+                            for (final o in options)
+                              ListTile(
+                                dense: true,
+                                leading: Icon(o['type'] == 'app' ? Icons.phone_android : Icons.local_shipping_outlined, size: 20),
+                                title: Text('${o['name']}'),
+                                subtitle: Text(o['type'] == 'app'
+                                    ? 'App customer'
+                                    : 'Direct-order customer${o['area'] == null ? '' : ' · ${o['area']}'}'),
+                                onTap: () => onSelected(o),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  onSelected: (o) => setState(() {
+                    _customer = o;
+                    _typed = '${o['name']}';
+                  }),
                   fieldViewBuilder: (context, ctrl, focus, _) => TextField(
                     controller: ctrl,
                     focusNode: focus,
-                    onChanged: (_) => _customer = null, // must pick from the list
+                    onChanged: (v) => setState(() {
+                      _customer = null; // typed again: pick again, or it is saved as a new direct customer
+                      _typed = v;
+                    }),
                     decoration: InputDecoration(
                       labelText: 'Customer (responsible for the damage)',
                       border: const OutlineInputBorder(),
-                      helperText: snap.hasError ? 'Could not load customers: ${snap.error}' : 'Start typing, then pick from the list',
+                      helperText: snap.hasError
+                          ? 'Could not load customers: ${snap.error}'
+                          : _customer != null
+                              ? (_customer!['type'] == 'app' ? 'App customer' : 'Direct-order customer')
+                              : _typed.trim().length >= 2
+                                  ? 'Not in the list: will be saved as a new direct-order customer'
+                                  : 'App and direct-order customers. Type a name, then pick from the list',
                     ),
                   ),
                 );
@@ -218,6 +284,7 @@ class _DamagedGallonsScreenState extends State<DamagedGallonsScreen> {
                           dense: true,
                           title: Text('${r['customer_name'] ?? 'Unknown'}'),
                           subtitle: Text([
+                            r['customer_id'] == null ? 'Direct order' : 'App customer',
                             '${r['reason']}',
                             if (t != null) '${DateRangeFilterBar.fmt(t)} ${hhmm(t)}',
                             if ((r['note'] ?? '').toString().isNotEmpty) '${r['note']}',
