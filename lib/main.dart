@@ -10,6 +10,7 @@ import 'screens/role_router.dart';
 import 'services/delivery_fee_service.dart';
 import 'services/driver_location_service.dart';
 import 'services/driver_notification_service.dart';
+import 'services/customer_notification_service.dart';
 import 'services/language_service.dart';
 import 'services/walk_in_outbox.dart';
 import 'theme/app_theme.dart';
@@ -98,6 +99,7 @@ class _AuthGateState extends State<AuthGate> {
           await DriverLocationService.instance.stop();
           await AdminNotificationService.instance.stop();
           await DriverNotificationService.instance.stop();
+          await CustomerNotificationService.instance.stop();
           await WalkInOutbox.instance.stop(); // unsent sales stay on the phone for that driver
           appNavigatorKey.currentState?.popUntil((r) => r.isFirst);
           _recoveringPassword = false;

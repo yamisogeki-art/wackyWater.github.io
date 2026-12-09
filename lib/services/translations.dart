@@ -284,4 +284,8 @@ const Map<String, List<String>> _phrases = {
   '{0} must contain letters and numbers only. Please try again.': ['Ang {0} ay dapat titik at numero lamang. Pakisubukan muli.', 'Ang {0} kinahanglan letra ug numero lamang. Palihug sulayi pag-usab.'],
   '{0} must contain numbers only. Please try again.': ['Ang {0} ay dapat numero lamang. Pakisubukan muli.', 'Ang {0} kinahanglan numero lamang. Palihug sulayi pag-usab.'],
   '{0} • {1} × ₱{2}/gal': ['{0} • {1} × ₱{2}/galon', '{0} • {1} × ₱{2}/galon'],
+  'Unpaid order': ['Hindi pa bayad na order', 'Wala pa nabayri nga order'],
+  'Unpaid': ['Hindi pa bayad', 'Wala pa nabayri'],
+  'Your order of {0} gal was delivered but is still unpaid. Please pay {1} to the driver or at the station.': ['Naihatid na ang inyong order na {0} gal pero hindi pa ito bayad. Pakibayaran ang {1} sa driver o sa istasyon.', 'Naihatod na ang inyong order nga {0} gal apan wala pa kini nabayri. Palihog bayri ang {1} sa driver o sa estasyon.'],
+  'View': ['Tingnan', 'Tan-awa'],
 };

@@ -8,7 +8,7 @@ import '../../utils/validators.dart';
 import '../../widgets/water_ripple_scaffold.dart';
 
 /// Keep in step with `version:` in pubspec.yaml (or read it with package_info_plus).
-const String kAppVersion = '1.5.3+22';
+const String kAppVersion = '1.5.4+23';
 
 class CustomerSettingsScreen extends StatefulWidget {
   const CustomerSettingsScreen({super.key});

@@ -21,8 +21,9 @@ Database: https://hsrsuuyqqtyqeutcvorp.supabase.co
 | 9 | supabase/09_fix_complete_delivery_source_type.sql | HOTFIX: Complete Delivery source_type check | Run (2026-12-07) |
 | 10 | supabase/10_qr_remittance.sql | QR cash remittance: remittance_requests + start/lookup/confirm_remittance (needs 02 first) | Run (found in database 2026-12-08) |
 | 11 | supabase/11_driver_remittance_module.sql | Direct deliveries, offline-safe walk-ins (client_id), driver notifications, remittance totals by type (needs 10 first) | Run (found in database 2026-12-08) |
-| 12 | supabase/12_sales_report_and_qr_only.sql | One sales report (view sales_report), sale type in daily_sales (source), cash received only by QR, damaged gallons for direct-order customers (needs 02, 10, 11 first) | Not yet run |
-| 13 | supabase/13_model_backtest_days.sql | Table model_backtest: every model's day-by-day test prediction from Nov 3, 2026 | Not yet run |
+| 12 | supabase/12_sales_report_and_qr_only.sql | One sales report (view sales_report), sale type in daily_sales (source), cash received only by QR, damaged gallons for direct-order customers (needs 02, 10, 11 first) | Run (found in database 2026-12-09) |
+| 13 | supabase/13_model_backtest_days.sql | Table model_backtest: every model's day-by-day test prediction from Nov 3, 2026 | Run (found in database 2026-12-09) |
+| 14 | supabase/14_customer_unpaid_notifications.sql | Customer "Unpaid" notification when an order is delivered but not paid (table customer_notifications + triggers) | Not yet run |
 
 Data only (not a migration): gallon_logs_dec04_dec06_SIMULATED.sql, 93 made-up rows for
 Dec 4-6, 2026. Not real sales. Remove or label before using results in the thesis.
@@ -506,3 +507,21 @@ Dec 4-6, 2026. Not real sales. Remove or label before using results in the thesi
   locks it again. With pending orders it stays "Assign to <name>". After assigning, it locks.
 - Version 1.5.3+22; APK (arm/arm64), web app, version.json and web/version.json updated.
 - SQL to run: none.
+
+### 35. Version 1.5.4+23: "Unpaid" notification to the customer (2026-12-09)
+- **New SQL supabase/14_customer_unpaid_notifications.sql:** table customer_notifications (customer
+  reads own rows and may only set read_at; admin reads all; Realtime on). Function
+  notify_customer_if_unpaid(order_id) writes one 'order_unpaid' row per order when the order is
+  delivered, no payments row exists, and the sale row's amount_paid is below its total (read as json,
+  so it works whether total_amount or amount exists). Triggers: after insert on customer_transactions
+  (complete_delivery writes it right after marking the order delivered), after update of status on
+  delivery_requests (other paths), and after insert on payments, which marks the notice read
+  (paid later by record_payment, so the banner disappears).
+- **App:** new lib/services/customer_notification_service.dart (Realtime stream, phone notification
+  for new unpaid notices, `unpaid` list) and lib/widgets/unpaid_banner.dart (red "Unpaid order" strip
+  above the bottom menu on every customer tab: gallons, amount due, View = History, close = mark read).
+  Started in CustomerHomeScreen, stopped on sign-out (lib/main.dart). Order History shows a red
+  "Unpaid" tag on delivered orders whose sale is unpaid. Texts in tr() with Tagalog + Bisaya.
+- Until SQL 14 is run the app works as before (the notices stream only logs an error).
+- Version 1.5.4+23; APK (arm/arm64), web app, version.json and web/version.json updated.
+- SQL to run: supabase/14_customer_unpaid_notifications.sql.

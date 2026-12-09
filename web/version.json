@@ -1,14 +1,14 @@
 {
-  "version": "1.5.3+22",
-  "version_code": 22,
-  "version_name": "1.5.3",
+  "version": "1.5.4+23",
+  "version_code": 23,
+  "version_name": "1.5.4",
   "download_url": "https://yamisogeki-art.github.io/wackyWater.github.io/app-release.apk",
   "release_notes": [
+    "Customers are notified when a delivered order is still unpaid",
     "Drivers must be Online to open the route and start delivery navigation",
     "Assign Deliveries: button locks as 'Assigned' once a driver has the orders",
     "Choosing a different driver unlocks it as 'Reassign'",
-    "Customer order history: date filter only (barangay filter removed)",
-    "Fixed Add driver; separate Walk-in and Direct delivery screens"
+    "Customer order history: date filter only (barangay filter removed)"
   ],
   "mandatory": false
 }

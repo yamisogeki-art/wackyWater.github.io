@@ -249,6 +249,11 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
 
                   final (price, isEstimate) = _resolvePrice(order, tx);
                   final (pillLabel, pillFg, pillBg) = _pill(status);
+                  // Delivered but not (fully) paid: from the sale row of this order.
+                  final txTotal = (tx?['total_amount'] as num?) ?? (tx?['amount'] as num?) ?? 0;
+                  final txPaid = (tx?['amount_paid'] as num?) ?? 0;
+                  final isUnpaid = status == 'delivered' && tx != null &&
+                      (tx['status'] == 'unpaid' || txPaid + 0.005 < txTotal);
 
                   // Older cancellations stored the reason inside `notes`, so
                   // keep showing those in red when there is no cancel_reason.
@@ -322,6 +327,20 @@ class _OrderHistoryScreenState extends State<OrderHistoryScreen> {
                                     ),
                                   ),
                                 ),
+                                if (isUnpaid) ...[
+                                  SizedBox(height: 4),
+                                  Container(
+                                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: Color(0xFFFEE2E2),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      tr('Unpaid'),
+                                      style: TextStyle(color: Color(0xFFB91C1C), fontSize: 11.5, fontWeight: FontWeight.w800),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ],

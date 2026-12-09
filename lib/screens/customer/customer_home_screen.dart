@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../services/app_update_service.dart';
+import '../../services/customer_notification_service.dart';
+import '../../widgets/unpaid_banner.dart';
 import '../../services/translations.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -30,6 +32,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   void initState() {
     super.initState();
     _loadProfile();
+    CustomerNotificationService.instance.start(); // "Unpaid" alerts for delivered orders
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) AppUpdateService.instance.checkOnStartup(context);
     });
@@ -76,16 +79,20 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
     return Scaffold(
       body: IndexedStack(index: _selectedIndex, children: pages),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _selectedIndex,
-        onTap: _onItemTapped,
-        items: [
-          BottomNavigationBarItem(icon: Icon(Icons.home_outlined), activeIcon: Icon(Icons.home), label: tr('Home')),
-          BottomNavigationBarItem(icon: Icon(Icons.water_drop_outlined), activeIcon: Icon(Icons.water_drop), label: tr('Order')),
-          BottomNavigationBarItem(icon: Icon(Icons.history), label: tr('History')),
-          BottomNavigationBarItem(icon: Icon(Icons.person_outline), activeIcon: Icon(Icons.person), label: tr('Profile')),
-        ],
-      ),
+      // "Unpaid" banner (delivered but not paid) sits above the menu on every tab.
+      bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+        UnpaidBanner(onView: () => _onItemTapped(2)),
+        BottomNavigationBar(
+          currentIndex: _selectedIndex,
+          onTap: _onItemTapped,
+          items: [
+            BottomNavigationBarItem(icon: Icon(Icons.home_outlined), activeIcon: Icon(Icons.home), label: tr('Home')),
+            BottomNavigationBarItem(icon: Icon(Icons.water_drop_outlined), activeIcon: Icon(Icons.water_drop), label: tr('Order')),
+            BottomNavigationBarItem(icon: Icon(Icons.history), label: tr('History')),
+            BottomNavigationBarItem(icon: Icon(Icons.person_outline), activeIcon: Icon(Icons.person), label: tr('Profile')),
+          ],
+        ),
+      ]),
     );
   }
 }
